@@ -1,4 +1,4 @@
-FROM php:8.5.12-apache
+FROM php:8.6.0-apache
 
 # Enables mod_rewrite.
 RUN a2enmod rewrite
