@@ -410,7 +410,7 @@ GMは、部屋の設定（識別子`Config`、種類`config`）の`attributes`�
 断った書き込みは、ほかの決まりで断ったものと同じく、配らずに送り主の画面で戻させます。
 
 1. 4つの属性を変えられるのは、GMだけです。GMでない人の書き込みで値が置いてあるものと違えば、置いてある値に直して受け取り、送り主には直したものを`AUTHORITATIVE_OBJECT`で返します。ほかの属性は、そのまま受け取ります。`Config`がまだ無いときに作る書き込みは、4つを外して受け取ります。空と、属性が無いことは、同じ切として扱います。1つでも入にしている`Config`は、GMのほかは消せません。
-2. リアクションの記録（`chat-reaction`。`syncData`の直下に`messageIdentifier`・`userId`・`userName`・`stamps`がある）は、`userId`が自分の記録だけを、作り、書き換え、消せます。GMは、だれの記録でも書けて、消せます。`userId`を付け替える書き込みは断ります。見学は、`_guestReactions`が入のあいだ、届いている発言に、1行につき1つの記録を作れます。スタンプ（`stamps`を空白で区切ったもの）は32個（`MAX_REACTION_STAMPS`）まで、1つが64文字（`MAX_REACTION_STAMP_LENGTH`）までです。
+2. リアクションの記録（`chat-reaction`。`syncData`の直下に`messageIdentifier`・`userId`・`userName`・`stamps`がある）は、`userId`が自分の記録だけを、作り、書き換え、消せます。GMは、だれの記録でも書けて、消せます。`userId`を付け替える書き込みは断ります。見学は、`_guestReactions`が入のあいだ、届いている発言に、1行につき1つの記録を作れます。スタンプ（`stamps`を空白で区切ったもの）は32個（`MAX_REACTION_STAMPS`）まで、1つが256文字（`MAX_REACTION_STAMP_LENGTH`）までです。部屋の画像のスタンプは、`image:`に画像の識別子（上げた画像なら中身のSHA-256の16進64字、パスやURLで足した画像ならそのパスやURL）を付けたものなので、その長さを見込んでいます。
 3. `_plOwnPiecesOnly`が入のあいだ、PLがキャラクター（`character`）の`attributes.owner`を変えられるのは、自分のものを手放すときと、だれのものでもなく`isNpc`が`true`でないものを自分のものにするときだけです。`isNpc`は変えられません。消せるのは、`owner`が自分のキャラクターと、`owner`が空で`isNpc`が`true`でないキャラクターだけです。消せないキャラクターを消そうとしたときは、そのキャラクターと、その人に見えていた子孫を`AUTHORITATIVE_OBJECT`で返し、そのあと20秒のあいだは子孫の削除も断ります（結果の入ったタブを消せないときと同じ）。新しく作ることは確かめません。スイッチの「物を出す」や、PLが自分のキャラクターを持ち込むことがあるためです。
 
 `_boardByMaster`と`_plMakesNothing`、`_plOwnPiecesOnly`のうち動かすことと書き換えることは、Axeの画面だけで守ります（→ [安全のしくみ](https://xelltis.github.io/udonarium_axe_backend/operate/security#部屋の設定で絞る操作)）。

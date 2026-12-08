@@ -852,11 +852,13 @@ export const CHAT_TAB_ALIAS = 'chat-tab';
  * record of another user id. A guest makes or rewrites one of its own only while the room's
  * _guestReactions is '1', for a line that reaches it, one record for each line, with at most
  * MAX_REACTION_STAMPS stamps of at most MAX_REACTION_STAMP_LENGTH characters each. At other times
- * it may only take stamps off its own record or delete it.
+ * it may only take stamps off its own record or delete it. A stamp of the room's pictures is
+ * 'image:' and the picture's identifier (the SHA-256 in hex of what was uploaded, or the path or the
+ * URL of one added so), so the length leaves room for that.
  */
 export const CHAT_REACTION_ALIAS = 'chat-reaction';
 export const MAX_REACTION_STAMPS = 32;
-export const MAX_REACTION_STAMP_LENGTH = 64;
+export const MAX_REACTION_STAMP_LENGTH = 256;
 
 /** The kinds of a character (a piece), of a deck, and of a table's stash. */
 export const CHARACTER_ALIAS = 'character';
