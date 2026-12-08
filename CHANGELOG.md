@@ -1,3 +1,9 @@
+## [1.9.1](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.9.0...v1.9.1) (2026-12-08)
+
+### Bug Fixes
+
+* **deps:** bump tar under the Vercel CLI from 7.5.24 to 8.1.5 in /apps/vercel ([9a3cf5f](https://github.com/Xelltis/udonarium_axe_backend/commit/9a3cf5f76f29bd7258966cdf26a7d3db4bb5e982))
+
 # [1.9.0](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.8.0...v1.9.0) (2026-12-08)
 
 ### Bug Fixes
