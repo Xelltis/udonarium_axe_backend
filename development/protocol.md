@@ -189,7 +189,7 @@ Cloudflare版の見回りは、席が3時間を過ぎて1秒たったときに�
 - `token`は、部屋の通話のエンドポイント（→ [通話](#通話)）に`Authorization: Bearer`で付ける鍵です。中身は部屋の鍵、席のピアIDとユーザーID、役割で、`SESSION_SECRET`で署名し（HS256）、15分（`VOICE_TOKEN_SECONDS`）で切れます。
 - 鍵は部屋のアセットのトークンと一緒に新しくなります。`asset-token`には、頼んだときも役割が変わったときも`voice`（`token`と`expiresAt`）が付くので、届いたら入れ替えます。
 - 通話のエンドポイントは鍵に書いた役割ではなく、その席のいまの役割で確かめます。
-- `transcription`は、部屋の文字起こしの状態です（→ [文字起こし](#文字起こし)）。文字起こしのできない部屋のサーバー（Vercel版と、Workers AIの無いCloudflare版）では付きません。
+- `transcription`は、部屋の文字起こしの状態です（→ [文字起こし](#文字起こし)）。文字起こしの無い部屋のサーバー（`TRANSCRIPTION_MINUTES_PER_DAY`が無いか`0`のもの。Vercel版ではWorkers AIのアカウントが無いものも）では付きません。
 
 ## サーバーが中身を読むイベント
 
@@ -347,34 +347,34 @@ Axeは、自分で振るときと同じ形で結果の発言（`chat`）を用�
 Axeはpartytracksを使い、`prefix`を`<部屋のサーバー>/v1/rooms/<roomKey>/voice`に、`headers`を`Authorization: Bearer <通話の鍵>`にします。
 エンドポイントの形はSFUの`/apps/<アプリのID>/`より下と同じで、SFUの答えをそのまま返します。
 
-| エンドポイント                          | 確かめること                                                                                                                                  |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST sessions/new`                     | 鍵の席が部屋にいる。できたセッションを、その席のものとして覚える                                                                              |
-| `POST sessions/:sessionId/tracks/new`   | 自分のセッション。`location`が`local`（声を上げる）ならGMかPL。`remote`（ほかの席の声を聞く）なら、どの`sessionId`もいま部屋にいる席の通話のセッション |
-| `PUT sessions/:sessionId/renegotiate`   | 自分のセッション                                                                                                                              |
-| `PUT sessions/:sessionId/tracks/update` | 自分のセッション                                                                                                                              |
-| `PUT sessions/:sessionId/tracks/close`  | 自分のセッション                                                                                                                              |
-| `GET generate-ice-servers`              | 鍵の席が部屋にいる。STUNを返し、TURNの鍵を置いた部屋のサーバーではTURNも返す（資格は1日もつ）                                                 |
+| エンドポイント                          | 確かめること                                                                                                                                     |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST sessions/new`                     | 鍵の席に、鍵を受け取った人がいま座っている。できたセッションを、その席のものとして覚える                                                         |
+| `POST sessions/:sessionId/tracks/new`   | 自分のセッション。`location`が`local`（声を上げる）ならGMかPL。`remote`（ほかの席の声を聞く）なら、どの`sessionId`もいま部屋にいる席のセッション |
+| `PUT sessions/:sessionId/renegotiate`   | 自分のセッション                                                                                                                                 |
+| `PUT sessions/:sessionId/tracks/update` | 自分のセッション                                                                                                                                 |
+| `PUT sessions/:sessionId/tracks/close`  | 自分のセッション                                                                                                                                 |
+| `GET generate-ice-servers`              | 鍵の席に、鍵を受け取った人がいま座っている。STUNを返し、TURNの鍵を置いた部屋のサーバーではTURNも返す（資格は1日もつ）                            |
 
 - 1つの`tracks/new`には`local`だけか`remote`だけを入れます。`autoDiscover`は受けません。
 - 問い合わせの文字列（`?`のあと）はSFUへ渡しません。
 - partytracksは`generate-ice-servers`を鍵なしで頼みます。Axeが鍵を付けて自分で頼み、答えの`iceServers`をpartytracksの設定の`iceServers`に渡します。
 - 声を上げたら、返った`sessionId`と`trackName`をPeerCursorの`voiceTrack`に書き、ほかの席はそれを`remote`で聞きます。
 - サーバーはPeerCursorの`voice`・`voiceTrack`・`voiceSpeakAs`・`voiceRecording`を、ほかの欄と同じく読まずにそのまま配ります。サーバーが書き直すのは`peerId`・`userId`・`role`だけです。文字起こしの名前を決めるときだけ、`voiceSpeakAs`を読みます。
-- 席が部屋を出たときと見学になったときは、その席が上げた声（`tracks/new`の`local`）をサーバーが閉じます。同じ席のつなぎ直し（`replaced`や、Vercel版の`rotate`のあと15秒のうちに戻ったとき）では閉じません。出たあとで入り直した席は、声を上げ直します。
+- 自分のセッションは、鍵の席でいま座っている人が作ったセッションです。人が去ったピアIDに別の人が座っても、前の人のセッションは使えず、ほかの席もそこから聞けません。
+- 席が部屋を出たとき（追放やBANで閉じられたときも）と部屋が消されたときは、その席が上げた声（`tracks/new`の`local`）と、その席のセッションが聞いている声（`remote`）を、サーバーが閉じます。見学になったときは、上げた声だけを閉じます。同じ席のつなぎ直し（`replaced`や、Vercel版の`rotate`のあと15秒のうちに戻ったとき）では閉じません。出たあとで入り直した席は、声を上げ直し、ほかの席の声も聞き直します。
 
 断るときは、HTTPの状態と、SFUと同じ形の`errorCode`・`errorDescription`を返し、ほかのエンドポイントと同じ`error`も添えます。
 partytracksが読むのは`errorCode`です。
 コードと、それぞれが起きるときは[部屋のサーバーのAPI](https://xelltis.github.io/udonarium_axe_backend/reference/server-api#通話)にあります。
 
 ```json
-{ "error": "not-a-player", "errorCode": "not-a-player", "errorDescription": "A guest cannot push a track" }
+{ "error": "not-a-player", "errorCode": "not-a-player", "errorDescription": "A guest cannot speak in the call" }
 ```
 
 ## 文字起こし
 
-GMが入れているあいだ、部屋のサーバーは通話で上がっている声を文字にし、`tab`のタブに発言として書きます。
-文字起こしができるのはCloudflare版だけです。
+GMが入れているあいだ、GMとPLのAxeは自分のマイクの声を区切って部屋のサーバーへ送り（→ [声の区切り](#声の区切り)）、部屋のサーバーはそれを文字にして、`tab`のタブに発言として書きます。
 状態は`welcome`の`voice.transcription`で届き、変わると全員に`transcription`が届きます。
 
 ```json
@@ -390,44 +390,62 @@ GMが入れているあいだ、部屋のサーバーは通話で上がってい
 | `tab-gone` | 書き込むタブが消えたか、タブの一覧の直下から動いた                                                         |
 | `failed`   | 声を文字にするのに3回続けて失敗した（Freeプランで、Workers AIの1日の無料の枠を使い切ったときなど） |
 
-| `refused`         | 起きるとき                                                                                     |
-| ----------------- | ---------------------------------------------------------------------------------------------- |
-| `not-game-master` | GMでない人が頼んだ                                                                             |
-| `invalid`         | タブがタブの一覧の直下に無い、入れるのにタブを一度も選んでいない、言語のコードの形が違う |
-| `unavailable`     | この部屋のサーバーでは文字起こしができない                                                     |
-| `limit`           | その部屋で、今日（UTC）文字にできる分を使い切っている                                          |
+| `refused`         | 起きるとき                                                             |
+| ----------------- | ---------------------------------------------------------------------- |
+| `not-game-master` | GMでない人が頼んだ                                                     |
+| `invalid`         | 入れるときに、タブがタブの一覧の直下に無いか、タブを一度も選んでいない |
+| `unavailable`     | この部屋のサーバーでは文字起こしができない                             |
+| `limit`           | その部屋で、今日（UTC）文字にできる分を使い切っている                  |
+
+- 切るのは、タブが消えていても断りません。止めたいときに、いつでも止められるようにするためです。そのとき送ったタブが一覧の直下に無ければ、タブは前のままにします。
+- 空のタブや、形の違う言語のコード（`TRANSCRIPTION_LANGUAGE`に合わないもの）を送ると、ほかの形の違うメッセージと同じく`bad-message`で閉じます。タブを選ぶ前は、`tab`を付けずに送ります。
 
 ### 文字起こしの発言
 
-サーバーは話した席ごとに、話し終えた順に、次の形の発言（`chat`）を書いて全員に配ります。
+サーバーは話した席ごとに、次の形の発言（`chat`）を書いて全員に配ります。
+配るのは文字にし終えた順で、話し終えた順と前後することがあります。発言の`timestamp`は区切りに付いてきた話し終えた時刻（`endedAt`）なので、Axeは`timestamp`の順に並べます。
 サーバーで振るダイスと同じく、`@authority`からの`UPDATE_GAME_OBJECT`で届きます。
 例は`contracts/fixtures/events.json`の`transcriptionLine`です。
 
-| 項目                      | 入れるもの                                                                                                                                                      |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `value`                   | 話したこと                                                                                                                                                      |
-| `from`                    | 話した席のユーザーID                                                                                                                                            |
+| 項目                      | 入れるもの                                                                                                                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `value`                   | 話したこと                                                                                                                                                                            |
+| `from`                    | 話した席のユーザーID                                                                                                                                                                  |
 | `name`・`imageIdentifier` | 席のPeerCursorの`voiceSpeakAs`が`name`なら、PeerCursorの`name`と`imageIdentifier`。キャラクターの識別子なら、そのキャラクターの`common/name`と`image/imageIdentifier`のデータ要素の値 |
-| `senderRole`              | 話した席の役割                                                                                                                                                  |
-| `tag`・`to`               | 空                                                                                                                                                              |
-| `timestamp`               | 話し終えた時刻（サーバーの時計）                                                                                                                                |
-| `transcription`           | 話した席のピアID（文字起こしの印）                                                                                                                              |
+| `senderRole`              | 話した席の役割                                                                                                                                                                        |
+| `tag`・`to`               | 空                                                                                                                                                                                    |
+| `timestamp`               | 話し終えた時刻（区切りの`endedAt`。サーバーの時計）                                                                                                                                   |
+| `transcription`           | 話した席のピアID（文字起こしの印）                                                                                                                                                    |
 
 - `voiceSpeakAs`の名指すキャラクターが無いときと、その席から見て伏せてある（殻か、見えない）ときは、`name`として扱います。伏せた名前を出さないためです。
 - `transcription`の印を付けるのはサーバーだけです。クライアントが新しく作る発言に付けてきたら外し、書き直しで変えてきたら置いてある値に戻して、送り主には`AUTHORITATIVE_OBJECT`で返します。ほかの項目はふつうの発言と同じく書き直せます。
-- 書くのは、話し終えたときに部屋にいる席のことばだけです。
+- 書くのは、文字にし終えたときに、GMかPLとして部屋にいる席のことばだけです。
 
-### 声を変えている席
+### 声の区切り
 
-声を変えてから上げている席は、文字起こしが入っているあいだ、変える前の声をもう1本上げます。
-2本目はpartytracksをもう1つ作り、`prefix`を`<部屋のサーバー>/v1/rooms/<roomKey>/voice/transcription`にして上げます。
-このエンドポイントは、`generate-ice-servers`が無いほかは通話のものと同じ形で、鍵も同じものを使います。
-ここで作ったセッションは、文字起こしのセッションになります。
+GMとPLのAxeは、文字起こしが入っているあいだ、自分のマイクの声を話の切れ目で区切り、`POST <部屋のサーバー>/v1/rooms/<roomKey>/voice/speech`（`SPEECH_PATH`）で送ります。
+送るのは声を変える前の、マイクのままの声です。
+部屋のサーバーは区切りをWorkers AIのWhisperで文字にし、[文字起こしの発言](#文字起こしの発言)を書いてから`204`を返します。
+何も聞き取れなかったときも`204`を返し、発言は書きません。
 
-- 作れるのはGMとPLだけで、文字起こしが入っているあいだだけです。切れていれば`409 transcription-off`で断ります。
-- 文字起こしのセッションでは聞けません（`remote`は断ります）。ほかの席も、文字起こしのセッションの声は聞けません。
-- 文字起こしのセッションに声があれば、サーバーはその席の通話の声の代わりに、そちらを文字にします。
-- 文字起こしを切ると、サーバーは文字起こしのセッションの声をすべて閉じます。声を変えるのをやめたときは、Axeが2本目を閉じます。
+- `Authorization: Bearer <通話の鍵>`と`Content-Type: audio/wav`を付け、本文にWAVをそのまま入れます。
+- WAVは16kHz（`SPEECH_SAMPLE_RATE`）・モノラル・16ビットのPCMです。長さは0.5秒（`MIN_SPEECH_CLIP_MS`）から30秒（`MAX_SPEECH_CLIP_MS`）まで、本文は1MiB（`MAX_SPEECH_BODY_BYTES`）までです。
+- クエリの`endedAt`（`SPEECH_ENDED_AT`）に、話し終えた時刻を、サーバーの時計のUnixミリ秒で入れます。サーバーは届いた時刻から60秒前（`SPEECH_ENDED_AT_SLACK_MS`）までの範囲に寄せます。無いときと数でないときは、届いた時刻を使います。
+- 1日（UTC）に文字にできる分は、区切りの長さで数えます。
+
+| 状態とコード                    | 起きるとき                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `401 voice-token-required`      | 通話の鍵が無い・切れた・ほかの部屋のもの                                                                |
+| `403 not-seated`                | 鍵の席に、鍵を受け取った人がいま座っていない                                                            |
+| `403 not-a-player`              | 見学が送った                                                                                            |
+| `409 transcription-off`         | 文字起こしが切れている                                                                                  |
+| `429 transcription-limit`       | その日の分を使い切っている。サーバーが文字起こしを切り、全員に`stopped`が`limit`の`transcription`が届く |
+| `429 rate-limited`              | 送信元ごとの読み出しの上限を超えた                                                                      |
+| `400 invalid-audio`             | WAVの形が違うか、長さか大きさが範囲の外                                                                 |
+| `502 transcription-failed`      | Whisperが失敗した。3回続くと、サーバーが`stopped`を`failed`にして文字起こしを切る                       |
+| `503 transcription-unavailable` | 文字起こしの無い部屋のサーバー                                                                          |
+
+本文の形は通話のエンドポイントと同じです。例は`contracts/fixtures/http.json`の`speechRefusal`です。
 
 ## 見せないもの
 
@@ -594,5 +612,5 @@ npmには出していません。
 
 封筒の形を変えたときは、`PROTOCOL_VERSION`を上げます。省略できる欄を足すときと、見せるものや書けるものの決まりを変えたときも上げます。
 版8は、封筒の形を変えずに、この決まりだけを変えました。
-版9は、通話の鍵（`welcome`と`asset-token`の`voice`）と文字起こし（`transcription`と、発言の`transcription`の印）を足しました。
+版9は、通話の鍵（`welcome`と`asset-token`の`voice`）と文字起こし（`transcription`と、発言の`transcription`の印と、声の区切りを送る`voice/speech`）を足しました。
 版の違うAxeは`protocol-mismatch`で断られ、読み込み直すよう案内されます。

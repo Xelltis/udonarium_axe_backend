@@ -6,31 +6,33 @@
 
 ## エンドポイントの一覧
 
-| メソッド  | パス                                                 | 内容                                                                                |
-| --------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `POST`    | `/v1/rooms`                                          | 部屋を作る                                                                          |
-| `GET`     | `/v1/rooms`                                          | 部屋の一覧                                                                          |
-| `GET`     | `/v1/rooms/:roomKey`                                 | 部屋を鍵で1つ引く                                                                   |
-| `DELETE`  | `/v1/rooms/:roomKey`                                 | 部屋を削除する（その部屋のGMだけ）                                                  |
-| `GET`     | `/v1/rooms/:roomKey/ws`                              | 部屋に入る（WebSocketにつなぎ替える）                                               |
-| `HEAD`    | `/v1/rooms/:roomKey/assets/:sha256`                  | 部屋のアセットが置かれているか                                                      |
-| `GET`     | `/v1/rooms/:roomKey/assets/:sha256`                  | 部屋のアセットの中身                                                                |
-| `PUT`     | `/v1/rooms/:roomKey/assets/:sha256`                  | 部屋のアセットを置く（その部屋のGMとPLだけ）                                        |
-| `DELETE`  | `/v1/rooms/:roomKey/assets/:sha256`                  | 部屋のアセットを消す（その部屋のGMだけ）                                            |
-| `GET`     | `/v1/rooms/:roomKey/assets`                          | 部屋に置いてあるアセットの一覧                                                      |
-| `POST`    | `/v1/rooms/:roomKey/assets/:sha256/uploads`          | 置き場所へ直接上げる先を受け取る（Vercel版だけ）                                    |
-| `POST`    | `/v1/rooms/:roomKey/assets/:sha256/uploads/complete` | 直接上げ終えたことを知らせる（Vercel版だけ）                                        |
-| `POST`    | `/v1/rooms/:roomKey/reports`                         | 運営する人に通報する（部屋の席ならだれでも）                                        |
-| `GET`     | `/v1/auth/config`                                    | ログインに使える提供元（`{"providers":["discord"]}`）                               |
-| `GET`     | `/v1/login/discord`                                  | ログインを始める（ページとして開く）                                                |
-| `GET`     | `/v1/login/discord/callback`                         | Discordから戻ってくる（Discordのアプリに登録するURL）                               |
-| `POST`    | `/v1/auth/token`                                     | ログインのコードかリフレッシュトークンを、トークンの組に替える                      |
-| `POST`    | `/v1/auth/logout`                                    | ログアウト。そのリフレッシュトークンの系統を無効にする                              |
-| `GET`     | `/v1/account`                                        | ログインしている人                                                                  |
-| `DELETE`  | `/v1/account`                                        | アカウントを消す                                                                    |
-| `GET`     | `/v1/contact`                                        | 運営する人に断られたときの問い合わせ先（`{"contact":"https://…"}`、無ければ`null`） |
-| `OPTIONS` | 上のパス                                             | ブラウザのプリフライトに答える                                                      |
-| `GET`     | `/admin`                                             | 運営する人の管理画面（→ [管理画面のAPI](#管理画面のapi)）                           |
+| メソッド             | パス                                                 | 内容                                                                                |
+| -------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `POST`               | `/v1/rooms`                                          | 部屋を作る                                                                          |
+| `GET`                | `/v1/rooms`                                          | 部屋の一覧                                                                          |
+| `GET`                | `/v1/rooms/:roomKey`                                 | 部屋を鍵で1つ引く                                                                   |
+| `DELETE`             | `/v1/rooms/:roomKey`                                 | 部屋を削除する（その部屋のGMだけ）                                                  |
+| `GET`                | `/v1/rooms/:roomKey/ws`                              | 部屋に入る（WebSocketにつなぎ替える）                                               |
+| `HEAD`               | `/v1/rooms/:roomKey/assets/:sha256`                  | 部屋のアセットが置かれているか                                                      |
+| `GET`                | `/v1/rooms/:roomKey/assets/:sha256`                  | 部屋のアセットの中身                                                                |
+| `PUT`                | `/v1/rooms/:roomKey/assets/:sha256`                  | 部屋のアセットを置く（その部屋のGMとPLだけ）                                        |
+| `DELETE`             | `/v1/rooms/:roomKey/assets/:sha256`                  | 部屋のアセットを消す（その部屋のGMだけ）                                            |
+| `GET`                | `/v1/rooms/:roomKey/assets`                          | 部屋に置いてあるアセットの一覧                                                      |
+| `POST`               | `/v1/rooms/:roomKey/assets/:sha256/uploads`          | 置き場所へ直接上げる先を受け取る（Vercel版だけ）                                    |
+| `POST`               | `/v1/rooms/:roomKey/assets/:sha256/uploads/complete` | 直接上げ終えたことを知らせる（Vercel版だけ）                                        |
+| `POST`               | `/v1/rooms/:roomKey/reports`                         | 運営する人に通報する（部屋の席ならだれでも）                                        |
+| `POST`・`PUT`・`GET` | `/v1/rooms/:roomKey/voice/…`                         | 通話でSFUへ頼むことを取り次ぐ（→ [通話](#通話)）                                    |
+| `POST`               | `/v1/rooms/:roomKey/voice/speech`                    | 文字起こしのために、区切った声を送る（→ [文字起こしの声](#文字起こしの声)）         |
+| `GET`                | `/v1/auth/config`                                    | ログインに使える提供元（`{"providers":["discord"]}`）                               |
+| `GET`                | `/v1/login/discord`                                  | ログインを始める（ページとして開く）                                                |
+| `GET`                | `/v1/login/discord/callback`                         | Discordから戻ってくる（Discordのアプリに登録するURL）                               |
+| `POST`               | `/v1/auth/token`                                     | ログインのコードかリフレッシュトークンを、トークンの組に替える                      |
+| `POST`               | `/v1/auth/logout`                                    | ログアウト。そのリフレッシュトークンの系統を無効にする                              |
+| `GET`                | `/v1/account`                                        | ログインしている人                                                                  |
+| `DELETE`             | `/v1/account`                                        | アカウントを消す                                                                    |
+| `GET`                | `/v1/contact`                                        | 運営する人に断られたときの問い合わせ先（`{"contact":"https://…"}`、無ければ`null`） |
+| `OPTIONS`            | 上のパス                                             | ブラウザのプリフライトに答える                                                      |
+| `GET`                | `/admin`                                             | 運営する人の管理画面（→ [管理画面のAPI](#管理画面のapi)）                           |
 
 ## 共通の決まり
 
@@ -384,6 +386,53 @@ Authorization: Bearer <アセットのトークン>
 - こうすると、片方から通報を送り続けても、もう一方の通報は半分まで残ります。同じ側の中では、多く送った人の通報から消えます。
 - BANされたアカウントのトークンには`403 banned`を返します。
 
+## 通話
+
+通話のある部屋のサーバー（→ [設定項目](/server/configuration#通話)）は、`/v1/rooms/:roomKey/voice/`の下で、Axeが通話のためにCloudflare RealtimeのSFUへ頼むことを取り次ぎます。
+エンドポイントの形はSFUのAPIの`/apps/<アプリのID>/`より下と同じです。部屋のサーバーは頼んだ席を確かめてからSFUへ渡し、SFUの答えをそのまま返します。
+エンドポイントごとに確かめることは、開発者向けの[部屋のプロトコル](https://github.com/Xelltis/udonarium_axe_backend/blob/main/development/protocol.md#通話)にあります。
+
+| メソッド | パス（`/v1/rooms/:roomKey/voice/`の下） |
+| -------- | --------------------------------------- |
+| `POST`   | `sessions/new`                          |
+| `POST`   | `sessions/:sessionId/tracks/new`        |
+| `PUT`    | `sessions/:sessionId/renegotiate`       |
+| `PUT`    | `sessions/:sessionId/tracks/update`     |
+| `PUT`    | `sessions/:sessionId/tracks/close`      |
+| `GET`    | `generate-ice-servers`                  |
+
+- どれも`Authorization: Bearer <通話の鍵>`が要ります。鍵は部屋に入ったときの`welcome`と、`asset-token`の答えの`voice`で届き、15分で切れます。鍵が無い・切れた・ほかの部屋のものなら`401 voice-token-required`です。
+- 鍵が正しくても、その席に鍵を受け取った人がいま座っていなければ`403 not-seated`です。見学は聞くだけで、声を上げようとすると`403 not-a-player`です。
+- その席でいま座っている人が作ったのでないセッションを使うと`403 not-your-session`です。いま部屋にいない席の声は聞けず、`403 track-not-allowed`です。人が去ったピアIDに別の人が座っても、前の人のセッションはどちらにも使えません。
+- 席が部屋を出たとき（追放やBANで閉じられたときも）と部屋が消されたときは、その席が上げた声と、その席が聞いている声を、部屋のサーバーが閉じます。見学になったときは、上げた声だけを閉じます。
+- 1つの席が上げたまま閉じていない声は16本までで、超えると`409 too-many-tracks`です。1回に入れる声は64本までです。
+- 要求の本文は256KiBまでで、超えると`400 invalid-request`です。
+- 部屋のサーバーは席ごとに、新しいセッションを4つまで覚えます。それより古いセッションは使えなくなり、そこで上げていた声も閉じます。
+- 送信元ごとの読み出しの上限（`READ_LIMITER`）に数えます。超えると`429 rate-limited`です。
+- SFUのアプリかログインの3つが入っていない部屋のサーバーは、`503 voice-unavailable`を返します。SFUに届かなかったときは`502 sfu-unreachable`です。SFUが断ったときは、SFUの状態と本文をそのまま返します。
+- 断るときの本文には`error`のほかに、SFUと同じ形の`errorCode`と`errorDescription`が付きます。
+
+```json
+{ "error": "not-a-player", "errorCode": "not-a-player", "errorDescription": "A guest cannot speak in the call" }
+```
+
+### 文字起こしの声
+
+文字起こしが入っているあいだ、GMとPLのAxeは、自分のマイクの声を話の切れ目で区切って、`POST /v1/rooms/:roomKey/voice/speech`で送ります（→ [文字起こし](/server/configuration#文字起こし)）。
+部屋のサーバーはそれをWorkers AIのWhisperで文字にし、送った席の発言として、GMの選んだタブに書いてから`204`を返します。
+何も聞き取れなかったときも`204`を返し、発言は書きません。
+
+- `Authorization: Bearer <通話の鍵>`と`Content-Type: audio/wav`を付け、本文にWAVをそのまま入れます。
+- WAVは16kHz・モノラル・16ビットのPCMで、長さは0.5〜30秒、本文は1MiBまでです。合わなければ`400 invalid-audio`です。
+- クエリの`endedAt`に、話し終えた時刻を、部屋のサーバーの時計のUnixミリ秒で入れます。これが発言の時刻になります。無いときと数でないときは届いた時刻を使い、届いた時刻から60秒前までの範囲の外なら、その範囲の端に寄せます。
+- 鍵の席に鍵を受け取った人がいま座っていなければ`403 not-seated`、見学なら`403 not-a-player`です。
+- 文字起こしが切れていれば`409 transcription-off`です。
+- その部屋がその日（UTC）に文字にできる長さを使い切ったあとは`429 transcription-limit`で、部屋のサーバーが文字起こしを切ります。使い切ることになった区切りは、文字にしてから切ります。
+- Whisperが失敗すると`502 transcription-failed`です。3回続けて失敗すると、部屋のサーバーが文字起こしを切ります。
+- 通話の無い部屋のサーバーは`503 voice-unavailable`を、文字起こしの無い部屋のサーバーは`503 transcription-unavailable`を返します。
+- 送信元ごとの読み出しの上限（`READ_LIMITER`）に数えます。超えると`429 rate-limited`です。
+- 断るときの本文は通話のエンドポイントと同じ形です。
+
 ## ログインとアカウント
 
 ログインの流れと、トークンの扱いは、開発者向けの[部屋のサーバーの中の動き](https://github.com/Xelltis/udonarium_axe_backend/blob/main/development/room-server.md#ログイン)にあります。
@@ -532,44 +581,56 @@ Axeはログインした人のカーソルにアカウントの名前とアバ�
 
 ## エラー
 
-本文は`{"error":"<コード>"}`の形です。
+本文は`{"error":"<コード>"}`の形です。通話のエンドポイントでは、`errorCode`と`errorDescription`も付きます（→ [通話](#通話)）。
 
-| 状態 | コード                 | 起きるとき                                                                                                                                               |
-| ---- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400  | `invalid-id`           | 名前が64文字の小文字16進でない、部屋の鍵の形が違う                                                                                                       |
-| 400  | `invalid-request`      | 本文がJSONでない、名前やパスワードの形が違う。ログインの戻り先が許されていない                                                                           |
-| 400  | `invalid-grant`        | ログインのコードやリフレッシュトークンが、無効・使用済み・期限切れ                                                                                       |
-| 400  | `hash-mismatch`        | 本文のハッシュが名前と合わない                                                                                                                           |
-| 400  | `invalid-challenge`    | 管理画面のパスキーの確かめで、値が古いか、使用済みか、ほかのログインのもの                                                                               |
-| 400  | `passkey-refused`      | 管理画面で、作ったパスキーを受け付けられなかった                                                                                                         |
-| 401  | `login-required`       | 部屋を作る・削除する、アカウントを見る・消すのに、アクセストークンが無いか無効。管理画面のAPIに、ログインが無いか切れている                              |
-| 401  | `asset-token-required` | 部屋のアセットのトークンが無い・無効・期限切れ・ほかの部屋のもの                                                                                         |
-| 401  | `passkey-refused`      | 管理画面で、パスキーの署名で確かめられなかった                                                                                                           |
-| 403  | `origin-not-allowed`   | Originが`ACCESS_CONTROL_ALLOW_ORIGIN`にない                                                                                                              |
-| 403  | `banned`               | 運営する人が、送信元かDiscordのアカウントをBANした（→ [管理画面とBAN](/operate/admin)）                                                                  |
-| 403  | `forbidden`            | 管理画面のAPIを、`X-Admin-Request`のヘッダー無しか、ほかのOriginから呼んだ                                                                               |
-| 403  | `passkey-required`     | 管理画面で、パスキーで確かめる前のログインで呼んだ。すでにパスキーがあるのに、確かめずに登録しようとした                                                 |
-| 403  | `reauth-required`      | 管理画面の戻せない操作の前に、パスキーで確かめてから5分を過ぎている                                                                                      |
-| 403  | `not-game-master`      | 部屋を削除しようとしたが、その部屋のGMでない。部屋のアセットを消そうとしたが、いまGMとしても、それを足したPLとしても席にいない                           |
-| 403  | `not-a-player`         | 見学のトークンで部屋のアセットを置こうとした。置くときに見学に変えられていたか、部屋から抜けていた。Vercel版で受け持ちが替わってから入り直すまでのあいだ |
-| 404  | `not-found`            | その部屋にアセットが置かれていない（部屋と一緒に消えたときも）。アカウントがもう無い                                                                     |
-| 404  | `room-not-found`       | 部屋が無い（作られていないか、消えた）                                                                                                                   |
-| 409  | `passkey-exists`       | 管理画面で、もう登録してあるパスキーを登録しようとした                                                                                                   |
-| 409  | `no-passkeys`          | 管理画面で、パスキーが無いのに確かめようとした                                                                                                           |
-| 409  | `last-passkey`         | 管理画面で、最後のパスキーを消そうとした                                                                                                                 |
-| 409  | `too-many-passkeys`    | 管理画面で、11個目のパスキーを登録しようとした                                                                                                           |
-| 411  | `length-required`      | `PUT`に`Content-Length`がない                                                                                                                            |
-| 412  | `precondition-failed`  | `GET`の`If-Match`か`If-Unmodified-Since`に合わない                                                                                                       |
-| 413  | `too-large`            | 種類ごとの上限か、`maxPutBytes`を超えている                                                                                                              |
-| 413  | `room-storage-full`    | 置くと、部屋の画像と音声の合計が`ROOM_STORAGE_LIMIT_MB`を超える（→ [設定項目](/server/configuration#room-storage-limit-mb)）                             |
-| 415  | `unsupported-type`     | 受け付ける画像でも音声でもない                                                                                                                           |
-| 426  | `upgrade-required`     | 部屋に入るURLを、WebSocketでなく開いた                                                                                                                   |
-| 429  | `rate-limited`         | 送信元からの、アップロード、読み出し、部屋を作る・削除する・入る、ログインのどれかが上限を超えた                                                         |
-| 451  | `blocked`              | 運営する人が、その名前のものを置かせないようにした                                                                                                       |
-| 500  | `config-invalid`       | 設定が足りないか、形が違う（→ [設定項目](/server/configuration)）                                                                                        |
-| 500  | `internal-error`       | それ以外の失敗（本文が`Content-Length`と合わないなど）                                                                                                   |
-| 503  | `login-unavailable`    | ログインの3つが入っていない                                                                                                                              |
-| 503  | `paused`               | 運営する人が、部屋を作ることか部屋のアセットを置くことを止めている（→ [緊急停止](/operate/admin#緊急停止)）                                              |
+| 状態 | コード                      | 起きるとき                                                                                                                                                                                                         |
+| ---- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400  | `invalid-id`                | 名前が64文字の小文字16進でない、部屋の鍵の形が違う                                                                                                                                                                 |
+| 400  | `invalid-request`           | 本文がJSONでない、名前やパスワードの形が違う。ログインの戻り先が許されていない。通話で、SFUへ渡せない形の要求か、大きすぎる本文                                                                                    |
+| 400  | `invalid-audio`             | 文字起こしの声が、16kHz・モノラル・16ビットのPCMのWAVでないか、長さか大きさが範囲の外                                                                                                                              |
+| 400  | `invalid-grant`             | ログインのコードやリフレッシュトークンが、無効・使用済み・期限切れ                                                                                                                                                 |
+| 400  | `hash-mismatch`             | 本文のハッシュが名前と合わない                                                                                                                                                                                     |
+| 400  | `invalid-challenge`         | 管理画面のパスキーの確かめで、値が古いか、使用済みか、ほかのログインのもの                                                                                                                                         |
+| 400  | `passkey-refused`           | 管理画面で、作ったパスキーを受け付けられなかった                                                                                                                                                                   |
+| 401  | `login-required`            | 部屋を作る・削除する、アカウントを見る・消すのに、アクセストークンが無いか無効。管理画面のAPIに、ログインが無いか切れている                                                                                        |
+| 401  | `asset-token-required`      | 部屋のアセットのトークンが無い・無効・期限切れ・ほかの部屋のもの                                                                                                                                                   |
+| 401  | `passkey-refused`           | 管理画面で、パスキーの署名で確かめられなかった                                                                                                                                                                     |
+| 401  | `voice-token-required`      | 通話の鍵が無い・無効・期限切れ・ほかの部屋のもの                                                                                                                                                                   |
+| 403  | `origin-not-allowed`        | Originが`ACCESS_CONTROL_ALLOW_ORIGIN`にない                                                                                                                                                                        |
+| 403  | `banned`                    | 運営する人が、送信元かDiscordのアカウントをBANした（→ [管理画面とBAN](/operate/admin)）                                                                                                                            |
+| 403  | `forbidden`                 | 管理画面のAPIを、`X-Admin-Request`のヘッダー無しか、ほかのOriginから呼んだ                                                                                                                                         |
+| 403  | `passkey-required`          | 管理画面で、パスキーで確かめる前のログインで呼んだ。すでにパスキーがあるのに、確かめずに登録しようとした                                                                                                           |
+| 403  | `reauth-required`           | 管理画面の戻せない操作の前に、パスキーで確かめてから5分を過ぎている                                                                                                                                                |
+| 403  | `not-game-master`           | 部屋を削除しようとしたが、その部屋のGMでない。部屋のアセットを消そうとしたが、いまGMとしても、それを足したPLとしても席にいない                                                                                     |
+| 403  | `not-a-player`              | 見学のトークンで部屋のアセットを置こうとした。見学が通話で声を上げようとしたか、文字起こしの声を送った。置くときに見学に変えられていたか、部屋から抜けていた。Vercel版で受け持ちが替わってから入り直すまでのあいだ |
+| 403  | `not-seated`                | 通話か文字起こしの声で、鍵の席に鍵を受け取った人がいま座っていない                                                                                                                                                 |
+| 403  | `not-your-session`          | 通話で、その席でいま座っている人が作ったのでないセッションを使った                                                                                                                                                 |
+| 403  | `track-not-allowed`         | 通話で、いま部屋にいない席の声を聞こうとした                                                                                                                                                                       |
+| 404  | `not-found`                 | その部屋にアセットが置かれていない（部屋と一緒に消えたときも）。アカウントがもう無い。通話のエンドポイントに無いパス                                                                                               |
+| 404  | `room-not-found`            | 部屋が無い（作られていないか、消えた）                                                                                                                                                                             |
+| 409  | `passkey-exists`            | 管理画面で、もう登録してあるパスキーを登録しようとした                                                                                                                                                             |
+| 409  | `no-passkeys`               | 管理画面で、パスキーが無いのに確かめようとした                                                                                                                                                                     |
+| 409  | `last-passkey`              | 管理画面で、最後のパスキーを消そうとした                                                                                                                                                                           |
+| 409  | `too-many-passkeys`         | 管理画面で、11個目のパスキーを登録しようとした                                                                                                                                                                     |
+| 409  | `transcription-off`         | 文字起こしが切れているのに、文字起こしの声を送った                                                                                                                                                                 |
+| 409  | `too-many-tracks`           | 通話で、1つの席が上げたまま閉じていない声が16本を超える                                                                                                                                                            |
+| 411  | `length-required`           | `PUT`に`Content-Length`がない                                                                                                                                                                                      |
+| 412  | `precondition-failed`       | `GET`の`If-Match`か`If-Unmodified-Since`に合わない                                                                                                                                                                 |
+| 413  | `too-large`                 | 種類ごとの上限か、`maxPutBytes`を超えている                                                                                                                                                                        |
+| 413  | `room-storage-full`         | 置くと、部屋の画像と音声の合計が`ROOM_STORAGE_LIMIT_MB`を超える（→ [設定項目](/server/configuration#room-storage-limit-mb)）                                                                                       |
+| 415  | `unsupported-type`          | 受け付ける画像でも音声でもない                                                                                                                                                                                     |
+| 426  | `upgrade-required`          | 部屋に入るURLを、WebSocketでなく開いた                                                                                                                                                                             |
+| 429  | `transcription-limit`       | 部屋がその日（UTC）に文字にできる長さを使い切ったあとに、文字起こしの声を送った                                                                                                                                    |
+| 429  | `rate-limited`              | 送信元からの、アップロード、読み出し、部屋を作る・削除する・入る、ログインのどれかが上限を超えた                                                                                                                   |
+| 451  | `blocked`                   | 運営する人が、その名前のものを置かせないようにした                                                                                                                                                                 |
+| 500  | `config-invalid`            | 設定が足りないか、形が違う（→ [設定項目](/server/configuration)）                                                                                                                                                  |
+| 500  | `internal-error`            | それ以外の失敗（本文が`Content-Length`と合わないなど）                                                                                                                                                             |
+| 502  | `sfu-unreachable`           | 部屋のサーバーがSFUに届かなかった                                                                                                                                                                                  |
+| 502  | `transcription-failed`      | Workers AIが文字起こしの声を文字にできなかった                                                                                                                                                                     |
+| 503  | `login-unavailable`         | ログインの3つが入っていない                                                                                                                                                                                        |
+| 503  | `paused`                    | 運営する人が、部屋を作ることか部屋のアセットを置くことを止めている（→ [緊急停止](/operate/admin#緊急停止)）                                                                                                        |
+| 503  | `transcription-unavailable` | 文字起こしの無い部屋のサーバーに、文字起こしの声を送った                                                                                                                                                           |
+| 503  | `voice-unavailable`         | SFUのアプリかログインの3つが入っていない部屋のサーバーに、通話を頼んだ                                                                                                                                             |
 
 `config-invalid`のときは、足りない設定の名前がログに出ます。
 `ADMIN_DISCORD_IDS`を入れていないときは、管理画面と管理画面のAPIに`404 not-found`を返します。
