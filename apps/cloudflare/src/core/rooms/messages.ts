@@ -1,5 +1,6 @@
 import {
   array,
+  boolean,
   custom,
   finite,
   gtValue,
@@ -27,6 +28,7 @@ import {
   MAX_ROLL_COMMAND_LENGTH,
   MAX_ROLL_TARGET_NAME_LENGTH,
   PEER_ROLES,
+  TRANSCRIPTION_LANGUAGE,
 } from '../../../contracts/protocol.js';
 
 // The client's MessagePack turns undefined into nil, so anything optional also accepts null.
@@ -68,6 +70,12 @@ export const clientMessageSchema = variant('type', [
   object({ type: literal('asset-token') }),
   object({ type: literal('active') }),
   object({ type: literal('seen') }),
+  object({
+    type: literal('transcription'),
+    on: boolean(),
+    tab: nullish(identifierSchema),
+    language: nullish(pipe(string(), regex(TRANSCRIPTION_LANGUAGE))),
+  }),
 ]);
 
 export const roleRequestSchema = object({ peerId: string(), role: picklist(PEER_ROLES) });

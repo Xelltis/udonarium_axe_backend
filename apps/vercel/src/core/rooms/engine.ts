@@ -97,6 +97,7 @@ import {
   isReservedUserId,
   isSamePerson,
   keepPlayLimits,
+  keepTranscriptionMark,
   mayChangeView,
   mayClaimPeerId,
   mayRehold,
@@ -1074,7 +1075,8 @@ export class RoomEngine<C extends object> {
       context = kept;
     }
     if (aliasName === CHAT_MESSAGE_ALIAS) {
-      const kept = this.keepRolledFields(context, seat);
+      const rolled = this.keepRolledFields(context, seat);
+      const kept = keepTranscriptionMark(rolled, this.store.get(identifier));
       corrected ||= kept !== context;
       context = kept;
     }

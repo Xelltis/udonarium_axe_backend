@@ -12,6 +12,7 @@ import {
   PLAY_LIMIT_ATTRIBUTES,
   ROOM_PEER_ID_PATTERN,
   SERVER_ROLL_FIELD,
+  TRANSCRIPTION_FIELD,
   toBase62,
 } from '../../../contracts/protocol.js';
 import type { EventContext, ObjectContext } from '../../../contracts/protocol.js';
@@ -327,6 +328,25 @@ export const neutralRollAttributes = (attributes: Record<string, unknown>): Reco
       return neutral === undefined ? [] : [[field, neutral]];
     })
   );
+
+/**
+ * A chat line with the transcription mark (TRANSCRIPTION_FIELD) as it stands in the stored line:
+ * taken off a line the server did not write from the voice call, and kept as it was on one it did.
+ * The same context when nothing changes.
+ */
+export const keepTranscriptionMark = (context: ObjectContext, stored: ObjectContext | null): ObjectContext => {
+  const attributes = attributesOf(context);
+  const mark = stored === null ? undefined : attributesOf(stored)[TRANSCRIPTION_FIELD];
+  if (attributes[TRANSCRIPTION_FIELD] === mark) return context;
+  const rest = Object.fromEntries(Object.entries(attributes).filter(([field]) => field !== TRANSCRIPTION_FIELD));
+  return {
+    ...context,
+    syncData: {
+      ...context.syncData,
+      attributes: mark === undefined ? rest : { ...rest, [TRANSCRIPTION_FIELD]: mark },
+    },
+  };
+};
 
 /**
  * A message's place in the order. These are SyncVars of the ObjectNode itself, so they sit right

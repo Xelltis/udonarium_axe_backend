@@ -5,7 +5,7 @@
 
 型と定数は`apps/cloudflare/contracts/protocol.ts`に、例は`apps/cloudflare/contracts/fixtures/`にあります。
 このページの内容と食い違うときは、そちらが正しいものです。
-いまの版は**8**です。
+いまの版は**9**です。
 
 部屋に入るには、`GET /v1/rooms/:roomKey/ws`でWebSocketにつなぎ替えます（→ [部屋のサーバーのAPI](https://xelltis.github.io/udonarium_axe_backend/reference/server-api#get-v1-rooms-roomkey-ws)）。
 
@@ -25,7 +25,7 @@
 ```json
 {
   "type": "hello",
-  "protocolVersion": 8,
+  "protocolVersion": 9,
   "peerId": "a1B2c3XyZq9W8e7r6-",
   "userId": "acct_8c5b7f0e-2c1d-4e3f-9a8b-7c6d5e4f3a2b",
   "password": "secret",
@@ -117,25 +117,37 @@ Cloudflare版の見回りは、席が3時間を過ぎて1秒たったときに�
 送った本人とサーバーは入りません。
 問い合わせのたびに部屋が起きるので、Axeは接続のようすを見る画面を開いているあいだだけ、10秒に1回送ります。
 
+### `transcription`
+
+`{"type":"transcription","on":true,"tab":"<タブの識別子>","language":"ja"}`で、部屋の文字起こしを入れたり切ったりします（→ [文字起こし](#文字起こし)）。
+変えられるのはGMだけです。
+
+- 入れるときは、`tab`にタブの一覧（`ChatTabList`）の直下のタブを付けます。省くと、前に選んだタブを使います。
+- `language`は、Whisperが受ける言語のコード（`ja`・`en`など、`TRANSCRIPTION_LANGUAGE`の形）です。省くと前のままで、一度も選んでいなければ`ja`です。
+- 変えると、部屋の全員に`transcription`が届きます。頼んだGMにも届きます。
+- 変えなかったときは、頼んだ人にだけ、いまの状態に`refused`を付けた`transcription`が届きます。
+
 ## サーバーから送るもの
 
-| `type`        | 中身                                                                                                                                                                                | 送るとき                                              |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `welcome`     | `protocolVersion`、`peerId`、`authorityPeerId`、`role`、`members`、`serverTime`、`assetToken`、`assetTokenExpiresAt`、`assetUpload`（省略できる）、`keptRole`（ログインした人だけ） | `hello`が通ったとき                                   |
-| `join`        | `member`（`peerId`、`userId`、`role`）                                                                                                                                              | 誰かが入ったとき                                      |
-| `leave`       | `peerId`                                                                                                                                                                            | 誰かが抜けたとき                                      |
-| `data`        | `from`（送り主のピアID）、`events`                                                                                                                                                  | イベントを届けるとき                                  |
-| `time`        | `serverTime`（Unixミリ秒）                                                                                                                                                          | `time`を受けたとき                                    |
-| `invite`      | `role`、`invite`、`expiresAt`。GMでないときと、部屋のサーバーにログインが置かれていないときは`invite`と`expiresAt`が`null`                                                          | `invite`を受けたとき                                  |
-| `asset-token` | `assetToken`、`expiresAt`（Unixミリ秒）、`role`（その席のいまの役割）、`keptRole`（ログインした人だけ）                                                                             | `asset-token`を受けたときと、自分の役割が変わったとき |
-| `seen`        | `serverTime`（Unixミリ秒）、`members`（それぞれの`peerId`と、最後に届いた時刻の`heardAt`）                                                                                          | `seen`を受けたとき                                    |
-| `error`       | `code`、`protocolVersion`                                                                                                                                                           | 接続を閉じる前                                        |
+| `type`          | 中身                                                                                                                                                                                                                         | 送るとき                                                                        |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `welcome`       | `protocolVersion`、`peerId`、`authorityPeerId`、`role`、`members`、`serverTime`、`assetToken`、`assetTokenExpiresAt`、`assetUpload`（省略できる）、`keptRole`（ログインした人だけ）、`voice`（通話のある部屋のサーバーだけ） | `hello`が通ったとき                                                             |
+| `join`          | `member`（`peerId`、`userId`、`role`）                                                                                                                                                                                       | 誰かが入ったとき                                                                |
+| `leave`         | `peerId`                                                                                                                                                                                                                     | 誰かが抜けたとき                                                                |
+| `data`          | `from`（送り主のピアID）、`events`                                                                                                                                                                                           | イベントを届けるとき                                                            |
+| `time`          | `serverTime`（Unixミリ秒）                                                                                                                                                                                                   | `time`を受けたとき                                                              |
+| `invite`        | `role`、`invite`、`expiresAt`。GMでないときと、部屋のサーバーにログインが置かれていないときは`invite`と`expiresAt`が`null`                                                                                                   | `invite`を受けたとき                                                            |
+| `asset-token`   | `assetToken`、`expiresAt`（Unixミリ秒）、`role`（その席のいまの役割）、`keptRole`（ログインした人だけ）、`voice`（通話のある部屋のサーバーだけ）                                                                             | `asset-token`を受けたときと、自分の役割が変わったとき                           |
+| `seen`          | `serverTime`（Unixミリ秒）、`members`（それぞれの`peerId`と、最後に届いた時刻の`heardAt`）                                                                                                                                   | `seen`を受けたとき                                                              |
+| `transcription` | `on`、`tab`、`language`、`by`（変えたGMのピアID）、`stopped`（サーバーが自分で切った理由）、`refused`（変えなかった理由）                                                                                                    | 文字起こしが変わったとき（全員に）と、`transcription`を断ったとき（頼んだ人に） |
+| `error`         | `code`、`protocolVersion`                                                                                                                                                                                                    | 接続を閉じる前                                                                  |
 
 - `welcome`の`role`は、サーバーが決めた自分の役割（`gm`・`pl`・`guest`）です。自分の`PeerCursor`の`role`はこれにします。
 - `welcome`の`members`には、つないだ本人とサーバーは入りません。
 - サーバー自身のピアIDは`welcome`の`authorityPeerId`（`@authority`）で知らせます。ピアIDの形から推し量らないでください。
 - `welcome`のすぐあとには、必ずサーバーのカタログ（`from`が`@authority`の`data`）が届きます。部屋が空でも、空のカタログが1件届きます。
 - `welcome`の`assetUpload`は、アセットの置き方です（→ [置き場所へ直接上げる](https://xelltis.github.io/udonarium_axe_backend/reference/server-api#置き場所へ直接上げる)）。
+- `welcome`の`voice`は、通話の鍵と文字起こしの状態です（→ [通話の鍵](#通話の鍵)）。
 - 省略できる欄は、これからも足すことがあります。知らない欄は無視してください。
 
 ### 部屋のアセットのトークン
@@ -160,6 +172,24 @@ Cloudflare版の見回りは、席が3時間を過ぎて1秒たったときに�
 - 切れる時刻の名前は、`welcome`では`assetTokenExpiresAt`、`asset-token`では`expiresAt`です。
 - 部屋を抜けた人が読めるのは、持っているトークンが切れるまで（最長15分）です。
 - 部屋のサーバーからログインの3つを外したあとは、`assetToken`は空文字に、`assetTokenExpiresAt`は`0`になり、部屋のアセットは使えません。
+
+### 通話の鍵
+
+通話を運ぶ部屋のサーバー（Realtime SFUのアプリを置いたもの）では、`welcome`に`voice`が付きます。
+`voice`が無ければ、その部屋のサーバーには通話がありません。
+
+```json
+"voice": {
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.…",
+  "expiresAt": 1792000900000,
+  "transcription": { "on": false, "tab": "", "language": "ja" }
+}
+```
+
+- `token`は、部屋の通話のエンドポイント（→ [通話](#通話)）に`Authorization: Bearer`で付ける鍵です。中身は部屋の鍵、席のピアIDとユーザーID、役割で、`SESSION_SECRET`で署名し（HS256）、15分（`VOICE_TOKEN_SECONDS`）で切れます。
+- 鍵は部屋のアセットのトークンと一緒に新しくなります。`asset-token`には、頼んだときも役割が変わったときも`voice`（`token`と`expiresAt`）が付くので、届いたら入れ替えます。
+- 通話のエンドポイントは鍵に書いた役割ではなく、その席のいまの役割で確かめます。
+- `transcription`は、部屋の文字起こしの状態です（→ [文字起こし](#文字起こし)）。文字起こしのできない部屋のサーバー（Vercel版と、Workers AIの無いCloudflare版）では付きません。
 
 ## サーバーが中身を読むイベント
 
@@ -310,6 +340,94 @@ Axeは、自分で振るときと同じ形で結果の発言（`chat`）を用�
 | `failed`        | 振るあいだにサーバーで失敗した。`alike`では、失敗するまでに置いた行を配り、残りの行に返す                                                                                                                                                              |
 
 上限（コマンド4000文字、対象の名前128文字、`alike`50件、1つの接続から10秒に20回）は、`contracts/protocol.ts`と`contracts/fixtures/limits.json`にあります。
+
+## 通話
+
+部屋のサーバーはCloudflare Realtime SFUのAPIへの要求を部屋ごとに確かめてから中継します。
+Axeはpartytracksを使い、`prefix`を`<部屋のサーバー>/v1/rooms/<roomKey>/voice`に、`headers`を`Authorization: Bearer <通話の鍵>`にします。
+エンドポイントの形はSFUの`/apps/<アプリのID>/`より下と同じで、SFUの答えをそのまま返します。
+
+| エンドポイント                          | 確かめること                                                                                                                                  |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST sessions/new`                     | 鍵の席が部屋にいる。できたセッションを、その席のものとして覚える                                                                              |
+| `POST sessions/:sessionId/tracks/new`   | 自分のセッション。`location`が`local`（声を上げる）ならGMかPL。`remote`（ほかの席の声を聞く）なら、どの`sessionId`もいま部屋にいる席の通話のセッション |
+| `PUT sessions/:sessionId/renegotiate`   | 自分のセッション                                                                                                                              |
+| `PUT sessions/:sessionId/tracks/update` | 自分のセッション                                                                                                                              |
+| `PUT sessions/:sessionId/tracks/close`  | 自分のセッション                                                                                                                              |
+| `GET generate-ice-servers`              | 鍵の席が部屋にいる。STUNを返し、TURNの鍵を置いた部屋のサーバーではTURNも返す（資格は1日もつ）                                                 |
+
+- 1つの`tracks/new`には`local`だけか`remote`だけを入れます。`autoDiscover`は受けません。
+- 問い合わせの文字列（`?`のあと）はSFUへ渡しません。
+- partytracksは`generate-ice-servers`を鍵なしで頼みます。Axeが鍵を付けて自分で頼み、答えの`iceServers`をpartytracksの設定の`iceServers`に渡します。
+- 声を上げたら、返った`sessionId`と`trackName`をPeerCursorの`voiceTrack`に書き、ほかの席はそれを`remote`で聞きます。
+- サーバーはPeerCursorの`voice`・`voiceTrack`・`voiceSpeakAs`・`voiceRecording`を、ほかの欄と同じく読まずにそのまま配ります。サーバーが書き直すのは`peerId`・`userId`・`role`だけです。文字起こしの名前を決めるときだけ、`voiceSpeakAs`を読みます。
+- 席が部屋を出たときと見学になったときは、その席が上げた声（`tracks/new`の`local`）をサーバーが閉じます。同じ席のつなぎ直し（`replaced`や、Vercel版の`rotate`のあと15秒のうちに戻ったとき）では閉じません。出たあとで入り直した席は、声を上げ直します。
+
+断るときは、HTTPの状態と、SFUと同じ形の`errorCode`・`errorDescription`を返し、ほかのエンドポイントと同じ`error`も添えます。
+partytracksが読むのは`errorCode`です。
+コードと、それぞれが起きるときは[部屋のサーバーのAPI](https://xelltis.github.io/udonarium_axe_backend/reference/server-api#通話)にあります。
+
+```json
+{ "error": "not-a-player", "errorCode": "not-a-player", "errorDescription": "A guest cannot push a track" }
+```
+
+## 文字起こし
+
+GMが入れているあいだ、部屋のサーバーは通話で上がっている声を文字にし、`tab`のタブに発言として書きます。
+文字起こしができるのはCloudflare版だけです。
+状態は`welcome`の`voice.transcription`で届き、変わると全員に`transcription`が届きます。
+
+```json
+{ "type": "transcription", "on": true, "tab": "VoiceTab", "language": "ja", "by": "wB0fSVXyZq9W8e7r6-" }
+```
+
+- 入っているあいだ、Axeは全員の画面に、部屋が文字起こしをしていることを出します。
+- `by`は、変えたGMのピアIDです。サーバーが自分で切ったときは`by`が付かず、理由が`stopped`に入ります。
+
+| `stopped`  | 起きるとき                                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------------------- |
+| `limit`    | その部屋で1日（UTC）に文字にできる分（`TRANSCRIPTION_MINUTES_PER_DAY`）を使い切った                        |
+| `tab-gone` | 書き込むタブが消えたか、タブの一覧の直下から動いた                                                         |
+| `failed`   | 声を文字にするのに3回続けて失敗した（Freeプランで、Workers AIの1日の無料の枠を使い切ったときなど） |
+
+| `refused`         | 起きるとき                                                                                     |
+| ----------------- | ---------------------------------------------------------------------------------------------- |
+| `not-game-master` | GMでない人が頼んだ                                                                             |
+| `invalid`         | タブがタブの一覧の直下に無い、入れるのにタブを一度も選んでいない、言語のコードの形が違う |
+| `unavailable`     | この部屋のサーバーでは文字起こしができない                                                     |
+| `limit`           | その部屋で、今日（UTC）文字にできる分を使い切っている                                          |
+
+### 文字起こしの発言
+
+サーバーは話した席ごとに、話し終えた順に、次の形の発言（`chat`）を書いて全員に配ります。
+サーバーで振るダイスと同じく、`@authority`からの`UPDATE_GAME_OBJECT`で届きます。
+例は`contracts/fixtures/events.json`の`transcriptionLine`です。
+
+| 項目                      | 入れるもの                                                                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `value`                   | 話したこと                                                                                                                                                      |
+| `from`                    | 話した席のユーザーID                                                                                                                                            |
+| `name`・`imageIdentifier` | 席のPeerCursorの`voiceSpeakAs`が`name`なら、PeerCursorの`name`と`imageIdentifier`。キャラクターの識別子なら、そのキャラクターの`common/name`と`image/imageIdentifier`のデータ要素の値 |
+| `senderRole`              | 話した席の役割                                                                                                                                                  |
+| `tag`・`to`               | 空                                                                                                                                                              |
+| `timestamp`               | 話し終えた時刻（サーバーの時計）                                                                                                                                |
+| `transcription`           | 話した席のピアID（文字起こしの印）                                                                                                                              |
+
+- `voiceSpeakAs`の名指すキャラクターが無いときと、その席から見て伏せてある（殻か、見えない）ときは、`name`として扱います。伏せた名前を出さないためです。
+- `transcription`の印を付けるのはサーバーだけです。クライアントが新しく作る発言に付けてきたら外し、書き直しで変えてきたら置いてある値に戻して、送り主には`AUTHORITATIVE_OBJECT`で返します。ほかの項目はふつうの発言と同じく書き直せます。
+- 書くのは、話し終えたときに部屋にいる席のことばだけです。
+
+### 声を変えている席
+
+声を変えてから上げている席は、文字起こしが入っているあいだ、変える前の声をもう1本上げます。
+2本目はpartytracksをもう1つ作り、`prefix`を`<部屋のサーバー>/v1/rooms/<roomKey>/voice/transcription`にして上げます。
+このエンドポイントは、`generate-ice-servers`が無いほかは通話のものと同じ形で、鍵も同じものを使います。
+ここで作ったセッションは、文字起こしのセッションになります。
+
+- 作れるのはGMとPLだけで、文字起こしが入っているあいだだけです。切れていれば`409 transcription-off`で断ります。
+- 文字起こしのセッションでは聞けません（`remote`は断ります）。ほかの席も、文字起こしのセッションの声は聞けません。
+- 文字起こしのセッションに声があれば、サーバーはその席の通話の声の代わりに、そちらを文字にします。
+- 文字起こしを切ると、サーバーは文字起こしのセッションの声をすべて閉じます。声を変えるのをやめたときは、Axeが2本目を閉じます。
 
 ## 見せないもの
 
@@ -476,4 +594,5 @@ npmには出していません。
 
 封筒の形を変えたときは、`PROTOCOL_VERSION`を上げます。省略できる欄を足すときと、見せるものや書けるものの決まりを変えたときも上げます。
 版8は、封筒の形を変えずに、この決まりだけを変えました。
+版9は、通話の鍵（`welcome`と`asset-token`の`voice`）と文字起こし（`transcription`と、発言の`transcription`の印）を足しました。
 版の違うAxeは`protocol-mismatch`で断られ、読み込み直すよう案内されます。

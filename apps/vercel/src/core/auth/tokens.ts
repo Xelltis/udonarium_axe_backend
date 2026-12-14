@@ -20,6 +20,11 @@ export const LOGIN_STATE_SECONDS = 10 * 60;
  * While someone is in the room, the room server hands out a new one before it runs out.
  */
 export const ASSET_TOKEN_SECONDS = 15 * 60;
+/**
+ * How many seconds a key to the room's voice routes can be used for. It is handed out with the asset
+ * token, and handed out again with it.
+ */
+export const VOICE_TOKEN_SECONDS = ASSET_TOKEN_SECONDS;
 /** For an upload straight to the store, how many seconds are allowed from the upload until it is reported. */
 export const UPLOAD_TICKET_SECONDS = 15 * 60;
 
@@ -87,6 +92,19 @@ const claimSchemas = {
      * turned away. Tokens in the older form, and those of guests, do not have it.
      */
     sub: optional(string()),
+    exp: number(),
+  }),
+  /**
+   * The key to the room's voice routes. The routes go by the seat it names, as it stands in the room
+   * now (the role in it is the one it was handed out for).
+   */
+  voice: object({
+    aud: literal('voice'),
+    room: string(),
+    /** The seat's peer id. */
+    peer: string(),
+    uid: string(),
+    role: picklist(PEER_ROLES),
     exp: number(),
   }),
   /**
