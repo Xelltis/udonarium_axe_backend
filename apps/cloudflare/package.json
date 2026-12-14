@@ -6,7 +6,7 @@
     "node": "26.x"
   },
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --local",
     "deploy": "wrangler deploy",
     "test": "vitest --run --coverage",
     "rows": "vitest --run --config vitest.rows.config.ts --silent=false --maxWorkers=2",

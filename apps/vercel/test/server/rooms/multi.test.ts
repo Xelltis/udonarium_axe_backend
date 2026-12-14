@@ -678,6 +678,21 @@ describe('a room whose sockets reach different instances', () => {
     await b.runtime.expel('nobody-here', banOf('discord', 'alice'));
   });
 
+  it('tells the room’s owner what came of a clip of speech, itself or from another instance', async () => {
+    const { a, b } = await twoInstances();
+    await enter(a, 'alice');
+    const told = vi.spyOn(VercelRoom.prototype, 'speech');
+    const said = { t: 'said', peerId: 'alice', text: 'hello', endedAt: 1 } as const;
+
+    await b.runtime.tellSpeech('room', said);
+    await vi.waitFor(() => expect(told).toHaveBeenCalledWith(said));
+    await a.runtime.tellSpeech('room', { t: 'stop', reason: 'failed' });
+
+    expect(told).toHaveBeenLastCalledWith({ t: 'stop', reason: 'failed' });
+    // A room nobody holds has nobody in it to write for.
+    await b.runtime.tellSpeech('nobody-here', said);
+  });
+
   it('deletes the room for the operator from an instance that does not hold it, whoever is GM', async () => {
     const { a, b } = await twoInstances();
     const alice = await enter(a, 'alice');

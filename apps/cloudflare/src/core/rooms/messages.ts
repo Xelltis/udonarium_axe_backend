@@ -20,6 +20,7 @@ import {
   unknown,
   variant,
 } from 'valibot';
+import type { InferOutput } from 'valibot';
 
 import {
   MAX_OBJECT_VERSION,
@@ -77,6 +78,9 @@ export const clientMessageSchema = variant('type', [
     language: nullish(pipe(string(), regex(TRANSCRIPTION_LANGUAGE))),
   }),
 ]);
+
+/** A GM's request to change the room's transcription. */
+export type TranscriptionRequest = Extract<InferOutput<typeof clientMessageSchema>, { type: 'transcription' }>;
 
 export const roleRequestSchema = object({ peerId: string(), role: picklist(PEER_ROLES) });
 

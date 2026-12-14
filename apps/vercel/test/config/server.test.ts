@@ -29,6 +29,8 @@ describe('parseServerConfig', () => {
       storageAlertBytes: null,
       roomStorageLimitBytes: null,
       contactUrl: null,
+      voice: null,
+      transcription: null,
     });
   });
 
@@ -104,6 +106,37 @@ describe('parseServerConfig', () => {
     ).toBeNull();
   });
 
+  it('reads the SFU app the voice call goes through', () => {
+    expect(
+      parseServerConfig({
+        ACCESS_CONTROL_ALLOW_ORIGIN: '*',
+        REALTIME_SFU_APP_ID: 'app',
+        REALTIME_SFU_APP_SECRET: 'app-secret',
+      }).voice
+    ).toEqual({ appId: 'app', appSecret: 'app-secret', apiUrl: 'https://rtc.live.cloudflare.com/v1', turn: null });
+  });
+
+  it('reads the transcription through Workers AI where the call, its minutes a day and the account are given', () => {
+    const voice = { ACCESS_CONTROL_ALLOW_ORIGIN: '*', REALTIME_SFU_APP_ID: 'app', REALTIME_SFU_APP_SECRET: 'secret' };
+    const account = { WORKERS_AI_ACCOUNT_ID: 'account', WORKERS_AI_API_TOKEN: 'ai-token' };
+    const minutes = { TRANSCRIPTION_MINUTES_PER_DAY: '240' };
+
+    expect(parseServerConfig({ ...voice, ...account, ...minutes }).transcription).toEqual({
+      minutesPerDay: 240,
+      accountId: 'account',
+      apiToken: 'ai-token',
+      apiUrl: 'https://api.cloudflare.com/client/v4',
+    });
+    expect(
+      parseServerConfig({ ...voice, ...account, ...minutes, WORKERS_AI_API_URL: 'http://localhost:9000/v4/' })
+        .transcription
+    ).toMatchObject({ apiUrl: 'http://localhost:9000/v4' });
+    expect(parseServerConfig({ ...voice, ...account }).transcription).toBeNull();
+    expect(parseServerConfig({ ...voice, ...minutes }).transcription).toBeNull();
+    expect(parseServerConfig({ ...voice, ...account, TRANSCRIPTION_MINUTES_PER_DAY: '0' }).transcription).toBeNull();
+    expect(parseServerConfig({ ACCESS_CONTROL_ALLOW_ORIGIN: '*', ...account, ...minutes }).transcription).toBeNull();
+  });
+
   it.each([
     ['no origins', {}],
     ['a socket that rotates too soon', { ACCESS_CONTROL_ALLOW_ORIGIN: '*', ROOM_SOCKET_SECONDS: '30' }],
@@ -117,6 +150,21 @@ describe('parseServerConfig', () => {
       { ACCESS_CONTROL_ALLOW_ORIGIN: '*', ROOM_STORAGE_LIMIT_MB: 'lots' },
     ],
     ['an operator that is not a Discord user id', { ACCESS_CONTROL_ALLOW_ORIGIN: '*', ADMIN_DISCORD_IDS: 'someone' }],
+    ['only half of the SFU app', { ACCESS_CONTROL_ALLOW_ORIGIN: '*', REALTIME_SFU_APP_SECRET: 'app-secret' }],
+    [
+      'an SFU that is not reached over HTTP',
+      { ACCESS_CONTROL_ALLOW_ORIGIN: '*', REALTIME_API_URL: 'ftp://sfu.example' },
+    ],
+    [
+      'minutes of transcription that are not a whole number',
+      { ACCESS_CONTROL_ALLOW_ORIGIN: '*', TRANSCRIPTION_MINUTES_PER_DAY: '1.5' },
+    ],
+    ['only half of the Workers AI account', { ACCESS_CONTROL_ALLOW_ORIGIN: '*', WORKERS_AI_ACCOUNT_ID: 'account' }],
+    [
+      'a Workers AI that is not reached over HTTP',
+      { ACCESS_CONTROL_ALLOW_ORIGIN: '*', WORKERS_AI_API_URL: 'ftp://ai.example' },
+    ],
+    ['a Workers AI that is not a URL', { ACCESS_CONTROL_ALLOW_ORIGIN: '*', WORKERS_AI_API_URL: 'workers ai' }],
   ])('turns away %s', (_name, env) => {
     expect(() => parseServerConfig(env)).toThrow(ConfigError);
   });

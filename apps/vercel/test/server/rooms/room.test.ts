@@ -7,8 +7,10 @@ import { BanList } from '../../../src/core/moderation/bans.js';
 import { redisLobby } from '../../../src/server/lobby.js';
 import { createRoom, expiryKeyOf, roomKeysOf } from '../../../src/server/rooms/keys.js';
 import { VercelRoom } from '../../../src/server/rooms/room.js';
+import { redisVoiceBook } from '../../../src/server/rooms/voice.js';
 import type { Conn, RoomDeps } from '../../../src/server/rooms/room.js';
 import type { Redis } from '../../../src/server/redis.js';
+import { SFU, fakeSfu } from '../../shared/voice-helpers.js';
 import { freshKey, useRedis } from '../redis-helpers.js';
 
 const connection = useRedis();
@@ -54,6 +56,8 @@ const roomDepsOf = async (redis: Redis, overrides: Partial<RoomDeps> = {}) => {
     deleteAssets: async () => undefined,
     readBans: async () => new BanList([]),
     defer: () => undefined,
+    voice: null,
+    transcription: null,
     // Long enough not to fail to be extended even on a busy machine. The tests that wait for the
     // lease to run out take the lease away from outside.
     timing: { leaseMs: 1000, renewMs: 40, tickMs: 40 },
@@ -202,6 +206,61 @@ describe('a room held on Vercel', () => {
     room.stepDown();
   });
 
+  it('leaves what its seats pushed to the call as it steps down, for the next owner', async () => {
+    const deferred: Promise<unknown>[] = [];
+    const voice = { appId: 'test-app', appSecret: 'test-app-secret', apiUrl: SFU, turn: null };
+    const { deps, key } = await roomDepsOf(connection.redis, { voice, defer: (work) => deferred.push(work) });
+    const { seen } = fakeSfu();
+    const book = redisVoiceBook(connection.redis, roomKeysOf(key, 'room'));
+    const room = await VercelRoom.open(deps, 'room');
+    const alice = await seat(room, 'alice');
+    const bob = await seat(room, 'bob');
+    await book.addTracks(
+      ['alice', 'bob'].map((peerId) => ({
+        peerId,
+        kind: 'call' as const,
+        sessionId: `session-${peerId}`,
+        mid: '0',
+        trackName: `track-${peerId}`,
+        at: 1,
+      }))
+    );
+
+    room.closed(bob);
+    await Promise.all(deferred);
+    room.stepDown();
+    // As the runtime does once the socket it asked to come back has closed.
+    room.closed(alice);
+    await Promise.all(deferred);
+
+    expect(seen.map(({ path }) => path)).toEqual(['apps/test-app/sessions/session-bob/tracks/close']);
+    expect(await book.pushedBy('alice')).toBe(1);
+  });
+
+  it('closes again what a seat pushed while the copy of the seats still had it', async () => {
+    const deferred: Promise<unknown>[] = [];
+    const voice = { appId: 'test-app', appSecret: 'test-app-secret', apiUrl: SFU, turn: null };
+    const { deps, key } = await roomDepsOf(connection.redis, { voice, defer: (work) => deferred.push(work) });
+    const { seen } = fakeSfu();
+    const book = redisVoiceBook(connection.redis, roomKeysOf(key, 'room'));
+    const room = await VercelRoom.open(deps, 'room');
+    const alice = await seat(room, 'alice');
+    await Promise.all(deferred);
+    const kept = room as unknown as { writing: Promise<void> };
+    const { promise: written, resolve: write } = Promise.withResolvers<undefined>();
+    kept.writing = kept.writing.then(() => written);
+
+    room.closed(alice);
+    // A push another instance answered from the copy that still has alice.
+    await book.addTracks([{ peerId: 'alice', sessionId: 'session-alice', mid: '0', trackName: 'mic', at: 1 }]);
+    write(undefined);
+    await Promise.all(deferred);
+
+    expect(seen.map(({ path }) => path)).toEqual(['apps/test-app/sessions/session-alice/tracks/close']);
+    expect(await book.pushedBy('alice')).toBe(0);
+    await room.release();
+  });
+
   it('says so when it could not let the room go as it stepped down', async () => {
     const { deps } = await roomDepsOf(connection.redis);
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -268,6 +327,19 @@ describe('a room held on Vercel', () => {
     await vi.waitFor(async () => expect((await lobby.find('room'))?.members).toBe(1));
     await room.release();
     room.tick();
+  });
+
+  it('takes nothing from a clip of speech for a room that is not there, or once it has let it go', async () => {
+    const { deps, key } = await roomDepsOf(connection.redis);
+    const missing = await VercelRoom.open(deps, 'missing');
+    const room = await VercelRoom.open(deps, 'room');
+    await room.release();
+
+    for (const each of [missing, room]) each.speech({ t: 'stop', reason: 'limit' });
+
+    expect(await connection.redis.exists(roomKeysOf(key, 'missing').transcription)).toBe(0);
+    expect(await connection.redis.exists(roomKeysOf(key, 'room').transcription)).toBe(0);
+    await missing.release();
   });
 
   it('says so when it cannot tell whether another instance is still there', async () => {

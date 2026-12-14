@@ -47,6 +47,11 @@ export interface Harness {
    * the limit for each type.
    */
   assetUpload: AssetUploadPolicy | null;
+  /**
+   * Where the room server under test asks Whisper (a fake, which the tests answer for), and the body
+   * it takes Whisper's answer in.
+   */
+  whisper: { url: string; body(answer: unknown): unknown };
   /** A request to the room server. The sender's IP goes in CF-Connecting-IP. */
   fetch(request: Request): Promise<Response>;
   /**

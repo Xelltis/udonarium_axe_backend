@@ -1,12 +1,27 @@
 import { encode } from '@msgpack/msgpack';
 
-import { PROTOCOL_VERSION } from '../../contracts/protocol.js';
-import type { AssetUploadPolicy, ObjectContext, PeerRole, ServerMessage } from '../../contracts/protocol.js';
+import { DEFAULT_TRANSCRIPTION_LANGUAGE, PROTOCOL_VERSION } from '../../contracts/protocol.js';
+import type {
+  AssetUploadPolicy,
+  ObjectContext,
+  PeerRole,
+  ServerMessage,
+  TranscriptionState,
+} from '../../contracts/protocol.js';
 import { ACCESS_TOKEN_SECONDS, signToken } from '../../src/core/auth/tokens.js';
 import { BanList } from '../../src/core/moderation/bans.js';
 import { decodeFrame } from '../../src/core/rooms/codec.js';
 import { RoomEngine } from '../../src/core/rooms/engine.js';
-import type { RoleBook, RoomEvent, RoomFacts, RoomHost, RoomStore, Seat } from '../../src/core/rooms/host.js';
+import type {
+  RoleBook,
+  RoomEvent,
+  RoomFacts,
+  RoomHost,
+  RoomStore,
+  RoomTranscription,
+  Seat,
+  VoiceRoom,
+} from '../../src/core/rooms/host.js';
 import { ObjectIndex } from '../../src/core/rooms/object-index.js';
 import type { StoredEntry } from '../../src/core/rooms/object-index.js';
 import { describe } from '../../src/core/rooms/visibility.js';
@@ -201,6 +216,16 @@ export class FakeHost implements RoomHost<FakeConn> {
     this.deferred.push(work);
   }
 
+  /**
+   * The room's call: none by default. A test sets it to a FakeVoice to carry one, with transcription
+   * or without.
+   */
+  calls: FakeVoice | null = null;
+
+  voice(): VoiceRoom | null {
+    return this.calls;
+  }
+
   /** Connects, and has the room take the connection. address is the sender's IP address. */
   connect(address?: string): FakeConn {
     const conn = new FakeConn();
@@ -250,3 +275,35 @@ const tokenOf = (peerId: string, userId = `user-${peerId}`) =>
     ACCESS_TOKEN_SECONDS,
     SECRET
   );
+
+/** A voice call in memory: the transcription as it was set, and the seats silenced and hung up. */
+export class FakeVoice implements VoiceRoom {
+  /** The room's transcription. Null for a room server that cannot transcribe. */
+  state: TranscriptionState | null = { on: false, tab: '', language: DEFAULT_TRANSCRIPTION_LANGUAGE };
+  spent = false;
+  readonly silenced: string[] = [];
+  readonly hungUp: string[] = [];
+
+  constructor(transcribes = true) {
+    if (!transcribes) this.state = null;
+  }
+
+  transcription(): RoomTranscription | null {
+    if (!this.state) return null;
+    return {
+      state: () => this.state as TranscriptionState,
+      spent: () => this.spent,
+      set: (state) => {
+        this.state = state;
+      },
+    };
+  }
+
+  silence(peerId: string): void {
+    this.silenced.push(peerId);
+  }
+
+  hangUp(peerId: string): void {
+    this.hungUp.push(peerId);
+  }
+}

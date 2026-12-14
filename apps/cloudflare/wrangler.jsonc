@@ -23,6 +23,9 @@
       { "name": "MODERATION", "class_name": "ModerationDurableObject" },
     ],
   },
+  // Workers AI, which turns the call's speech into text (only with TRANSCRIPTION_MINUTES_PER_DAY set).
+  // It is billed only for what it hears.
+  "ai": { "binding": "AI", "remote": true },
   // Where what happens in rooms is written. The dataset is created by the first write. Workers on the
   // same account share it, so each write carries the Worker's host name to tell them apart.
   "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "udonarium_axe_rooms" }],

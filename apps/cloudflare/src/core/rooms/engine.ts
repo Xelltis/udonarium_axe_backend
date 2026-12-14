@@ -16,6 +16,7 @@ import {
   CHAT_TAB_LIST_IDENTIFIER,
   CLOSE_CODE,
   CONFIG_IDENTIFIER,
+  DEFAULT_TRANSCRIPTION_LANGUAGE,
   DICE_BOT_SENDER,
   MAX_MEMBERS,
   MAX_ROLL_ALIKE,
@@ -24,7 +25,9 @@ import {
   PEER_CURSOR_ALIAS,
   PROTOCOL_VERSION,
   SERVER_ROLL_FIELD,
+  SPEAK_AS_NAME,
   SyncEvent,
+  TRANSCRIPTION_FIELD,
   judgeUpdate,
 } from '../../../contracts/protocol.js';
 import type {
@@ -36,8 +39,12 @@ import type {
   RoleRejectReason,
   RollRejectReason,
   ServerMessage,
+  TranscriptionRefusal,
+  TranscriptionState,
+  TranscriptionStop,
+  VoiceWelcome,
 } from '../../../contracts/protocol.js';
-import { ASSET_TOKEN_SECONDS, INVITE_SECONDS, readToken, signToken } from '../auth/tokens.js';
+import { ASSET_TOKEN_SECONDS, INVITE_SECONDS, VOICE_TOKEN_SECONDS, readToken, signToken } from '../auth/tokens.js';
 import {
   deletesRecord,
   isRecordKind,
@@ -80,6 +87,7 @@ import {
   roleRequestSchema,
   rollRequestSchema,
 } from './messages.js';
+import type { TranscriptionRequest } from './messages.js';
 import type { StoredEntry } from './object-index.js';
 import { attributesOf, withAttributes } from './objects.js';
 import { verifyPassword } from './password.js';
@@ -262,14 +270,18 @@ export class RoomEngine<C extends object> {
 
   /**
    * The room has been deleted, so sends room-deleted to those in it and then closes them. They are
-   * not treated as having left (there is nobody left to tell, and no room left to write it in).
+   * not treated as having left (there is nobody left to tell, and no room left to write it in), but
+   * they are hung up from the voice call.
    */
   closeAll(): void {
     for (const conn of this.host.connections()) {
       if (this.gone.has(conn) || this.refused.has(conn)) continue;
       this.refused.add(conn);
       const seat = this.host.seatOf(conn);
-      if (seat) this.host.setSeat(conn, { ...seat, closed: true });
+      if (seat) {
+        this.host.setSeat(conn, { ...seat, closed: true });
+        this.host.voice()?.hangUp(seat.peerId);
+      }
       this.post(conn, { type: 'error', code: 'room-deleted', protocolVersion: PROTOCOL_VERSION });
       this.host.close(conn, CLOSE_CODE, 'room-deleted');
     }
@@ -365,6 +377,148 @@ export class RoomEngine<C extends object> {
     if (this.host.wiping() || !this.host.room()) return 'room-not-found';
     if (this.seatedAs(userId, ['gm'])) return 'ok';
     return this.seatedAs(userId, UPLOADER_ROLES) && this.addedBy(assetId) === userId ? 'ok' : 'not-game-master';
+  }
+
+  /**
+   * The role of the seat with that peer id in the room now, held by that person when userId is given,
+   * for the voice routes. Null when it is not there.
+   */
+  roleOfPeer(peerId: string, userId?: string): PeerRole | null {
+    if (this.host.wiping() || !this.host.room()) return null;
+    const seat = this.seats().find((each) => each.seat.peerId === peerId)?.seat;
+    return seat && (userId === undefined || seat.userId === userId) ? seat.role : null;
+  }
+
+  // ---- The voice call ----
+
+  /**
+   * The key to the voice routes for a seat, with the room's transcription in welcome. None on a room
+   * server that carries no call, or that has no login to sign it with.
+   */
+  private voiceFor(seat: Seat, welcome: boolean): { voice?: VoiceWelcome } {
+    const voice = this.host.voice();
+    const secret = this.host.sessionSecret();
+    if (!voice || !secret) return {};
+    const token = signToken<'voice'>(
+      { aud: 'voice', room: seat.roomKey, peer: seat.peerId, uid: seat.userId, role: seat.role },
+      VOICE_TOKEN_SECONDS,
+      secret
+    );
+    const transcription = welcome ? voice.transcription()?.state() : undefined;
+    return {
+      voice: { token, expiresAt: Date.now() + VOICE_TOKEN_SECONDS * 1000, ...(transcription ? { transcription } : {}) },
+    };
+  }
+
+  /**
+   * A GM turns the room's transcription on or off, or changes its tab or language. Everyone hears of
+   * the change; a refusal goes to the one who asked alone, with the state as it stands.
+   */
+  private transcribe(conn: C, seat: Seat, request: TranscriptionRequest): void {
+    const transcription = this.host.voice()?.transcription() ?? null;
+    const current = transcription?.state() ?? { on: false, tab: '', language: DEFAULT_TRANSCRIPTION_LANGUAGE };
+    const refuse = (refused: TranscriptionRefusal) => this.post(conn, { type: 'transcription', ...current, refused });
+    if (seat.role !== 'gm') return refuse('not-game-master');
+    if (!transcription) return refuse('unavailable');
+    // Turning it off always goes through, so that it can be stopped though its tab was deleted
+    // meanwhile: a tab named then that is not right under the tab list is left as it was.
+    const named = request.tab ?? null;
+    const tab = named !== null && (request.on || this.isListedTab(named)) ? named : current.tab;
+    if (request.on && !this.isListedTab(tab)) return refuse('invalid');
+    if (request.on && transcription.spent()) return refuse('limit');
+    const state: TranscriptionState = { on: request.on, tab, language: request.language ?? current.language };
+    transcription.set(state);
+    this.broadcast(undefined, { type: 'transcription', ...state, by: seat.peerId });
+  }
+
+  /** The room server turns the transcription off by itself, and tells everyone why. */
+  stopTranscription(stopped: TranscriptionStop): void {
+    const transcription = this.host.voice()?.transcription();
+    if (!transcription) return;
+    const current = transcription.state();
+    if (!current.on) return;
+    const state = { ...current, on: false };
+    transcription.set(state);
+    this.broadcast(undefined, { type: 'transcription', ...state, stopped });
+  }
+
+  /**
+   * Writes what a seat said as a line in the transcription's tab, as the seat would have typed it,
+   * under its name or that of the character it speaks as, at the time the speech ended. Nothing is
+   * written once the transcription is off, the seat has left (or become a guest), or the room holds
+   * as many objects as it may; when the tab is gone, the transcription stops.
+   */
+  transcribed(peerId: string, text: string, endedAt: number): void {
+    const state = this.host.voice()?.transcription()?.state();
+    const seat = this.seats().find((each) => each.seat.peerId === peerId)?.seat;
+    if (!state?.on || !seat || seat.role === 'guest' || this.host.wiping()) return;
+    if (this.store.size >= MAX_OBJECTS) return;
+    if (!this.isListedTab(state.tab)) return this.stopTranscription('tab-gone');
+    const line: ObjectContext = {
+      aliasName: CHAT_MESSAGE_ALIAS,
+      identifier: crypto.randomUUID(),
+      majorVersion: 1,
+      minorVersion: Math.random(),
+      syncData: {
+        parentIdentifier: state.tab,
+        majorIndex: 0,
+        minorIndex: Math.random(),
+        value: text,
+        attributes: {
+          from: seat.userId,
+          to: '',
+          ...this.speakerOf(seat),
+          tag: '',
+          timestamp: endedAt,
+          senderRole: seat.role,
+          [TRANSCRIPTION_FIELD]: peerId,
+        },
+      },
+    };
+    this.store.put(line, null);
+    this.handOutRolled([line]);
+  }
+
+  /**
+   * The name and picture a seat's lines go under: its cursor's, or those of the character its
+   * voiceSpeakAs names, when the seat sees that character whole.
+   */
+  private speakerOf(seat: Seat): { name: string; imageIdentifier: string } {
+    const cursor = this.store
+      .ownedBy(seat.peerId)
+      .map((identifier) => this.store.get(identifier))
+      .find((context) => context?.aliasName === PEER_CURSOR_ALIAS);
+    const said = (value: unknown) => (typeof value === 'string' ? value : '');
+    const own = { name: said(cursor?.syncData.name), imageIdentifier: said(cursor?.syncData.imageIdentifier) };
+    const character = said(cursor?.syncData.voiceSpeakAs);
+    if (character === '' || character === SPEAK_AS_NAME) return own;
+    if (this.store.lookup(character)?.alias !== 'character' || this.kindOf(character, seat) !== 'full') return own;
+    const name = this.dataValueOf(character, ['common', 'name']);
+    if (name === null) return own;
+    return { name, imageIdentifier: this.dataValueOf(character, ['image', 'imageIdentifier']) ?? '' };
+  }
+
+  /**
+   * The value of the data element at that path under an object (the root data element left out of the
+   * path). Null when there is none.
+   */
+  private dataValueOf(owner: string, path: readonly string[]): string | null {
+    for (const identifier of this.store.descendantsOf(owner)) {
+      const names: string[] = [];
+      let at = identifier;
+      while (at !== owner) {
+        const entry = this.store.lookup(at);
+        // What is not a data element (such as a character's chat palette) is not looked into.
+        if (entry?.view?.kind !== 'data') break;
+        names.push(entry.view.name);
+        at = entry.parent;
+      }
+      // Under a character seen whole, every data element is seen whole too.
+      if (at !== owner || names.slice(0, -1).reverse().join('/') !== path.join('/')) continue;
+      const value = this.store.get(identifier)?.syncData.value;
+      return typeof value === 'string' ? value : String(value ?? '');
+    }
+    return null;
   }
 
   /** Whom the room's record says added the asset, or null when it has none or it names nobody. */
@@ -468,6 +622,7 @@ export class RoomEngine<C extends object> {
         ...this.assetTokenFor(seat, 'expiresAt'),
         role: seat.role,
         ...this.keptRoleOf(seat),
+        ...this.voiceFor(seat, false),
       });
     } else if (received.type === 'active') {
       this.host.setSeat(conn, { ...seat, activeAt: Date.now() });
@@ -477,6 +632,8 @@ export class RoomEngine<C extends object> {
         serverTime: Date.now(),
         members: this.seats(conn).map((other) => ({ peerId: other.seat.peerId, heardAt: this.lastHeard(other) })),
       });
+    } else if (received.type === 'transcription') {
+      this.transcribe(conn, seat, received);
     }
     // A hello after coming in does nothing.
   }
@@ -752,6 +909,7 @@ export class RoomEngine<C extends object> {
       serverTime: Date.now(),
       ...this.assetTokenFor(seat, 'assetTokenExpiresAt'),
       ...this.uploadPolicy(),
+      ...this.voiceFor(seat, true),
     });
     this.post(conn, { type: 'data', from: AUTHORITY_PEER_ID, events: this.catalogEvents(seat) });
     // While someone is in, the room is checked on rather than deleted.
@@ -805,6 +963,7 @@ export class RoomEngine<C extends object> {
 
   /** The seat has left. Deletes what was kept only while it was there, and tells the others. */
   private leave(seat: Seat): void {
+    this.host.voice()?.hangUp(seat.peerId);
     this.handedBack.delete(seat.peerId);
     this.toldGone.delete(seat.peerId);
     if (this.store.removeOwnedBy(seat.peerId).length > 0) this.scheduleFlush();
@@ -1815,7 +1974,10 @@ export class RoomEngine<C extends object> {
         ...this.assetTokenFor(other, 'expiresAt'),
         role: other.role,
         ...this.keptRoleOf(other),
+        ...this.voiceFor(other, false),
       });
+      // A guest pushes nothing, so what it pushed as a GM or player is closed.
+      if (role === 'guest') this.host.voice()?.silence(other.peerId);
     }
   }
 

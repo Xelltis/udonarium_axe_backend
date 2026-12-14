@@ -17,3 +17,12 @@ SESSION_SECRET=
 # ROOM_STORAGE_LIMIT_MB=
 # BANや緊急停止で断った人に見せる問い合わせ先（https:// のページか mailto:）。入れなければ出さない
 # ADMIN_CONTACT_URL=
+# 通話（試験中）に使うCloudflare RealtimeのSFUのアプリのApp IDとApp Secret。2つそろえて入れるか、どちらも入れないか
+# REALTIME_SFU_APP_ID=
+# REALTIME_SFU_APP_SECRET=
+# 通話の声を中継するTURNのキーのIDとAPIトークン（任意）。2つそろえて入れる
+# REALTIME_TURN_KEY_ID=
+# REALTIME_TURN_KEY_API_TOKEN=
+# 文字起こし（試験中）で、1つの部屋が1日に文字にできる分。入れなければ文字起こしは無い
+# 手元で試すときは、npm run dev でなく npx wrangler dev で起こす（Workers AIにだけ、ログインしたアカウントでつなぐ）
+# TRANSCRIPTION_MINUTES_PER_DAY=

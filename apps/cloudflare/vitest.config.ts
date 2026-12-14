@@ -10,6 +10,9 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: './wrangler.jsonc' },
+      // Workers AI is only ever reached through a binding to Cloudflare, which the tests never call
+      // (TRANSCRIPTION_MODEL_URL stands in for it), so no remote session is opened for it.
+      remoteBindings: false,
       miniflare: {
         bindings: {
           ACCESS_CONTROL_ALLOW_ORIGIN: 'https://app.example,http://localhost:4200',
@@ -17,6 +20,12 @@ export default defineConfig({
           DISCORD_CLIENT_SECRET: 'test-client-secret',
           SESSION_SECRET: 'test-session-secret-0123456789abcdef',
           ADMIN_DISCORD_IDS: '100000000000000001',
+          // The voice call goes to a fake SFU and a fake model, which the tests answer for.
+          REALTIME_SFU_APP_ID: 'test-app',
+          REALTIME_SFU_APP_SECRET: 'test-app-secret',
+          REALTIME_API_URL: 'https://sfu.test/v1',
+          TRANSCRIPTION_MODEL_URL: 'https://model.test/whisper',
+          TRANSCRIPTION_MINUTES_PER_DAY: '240',
         },
         // The tests use smaller limits, to see a 429 within a few requests.
         ratelimits: {

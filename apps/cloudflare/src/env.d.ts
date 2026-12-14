@@ -45,6 +45,22 @@ declare namespace Cloudflare {
     ADMIN_WEBHOOK_URL?: string;
     /** The time from the last person leaving until the room is deleted. */
     ROOM_RETENTION_HOURS: string;
+    /** Workers AI, which turns the call's speech into text. */
+    AI: Ai;
+    /** The Realtime SFU app's id. With it and REALTIME_SFU_APP_SECRET set, rooms carry a voice call. */
+    REALTIME_SFU_APP_ID?: string;
+    /** The Realtime SFU app's secret (set as a secret). */
+    REALTIME_SFU_APP_SECRET?: string;
+    /** The TURN key's id. With it and REALTIME_TURN_KEY_API_TOKEN set, the call has TURN as well as STUN. */
+    REALTIME_TURN_KEY_ID?: string;
+    /** The TURN key's API token (set as a secret). */
+    REALTIME_TURN_KEY_API_TOKEN?: string;
+    /** Where the SFU and TURN APIs are. Only for tests, which put a fake SFU there. */
+    REALTIME_API_URL?: string;
+    /** A model that answers as Whisper does, asked in place of Workers AI. Only for tests. */
+    TRANSCRIPTION_MODEL_URL?: string;
+    /** How many minutes of speech one room may have transcribed in a day (UTC). Unset or 0: no transcription. */
+    TRANSCRIPTION_MINUTES_PER_DAY?: string;
     /** The SkyWay app id. With it and SKYWAY_SECRET set, the Worker issues SkyWay tokens. */
     SKYWAY_APP_ID?: string;
     /** The SkyWay app's secret key (set as a secret). */

@@ -714,6 +714,8 @@ describe('reading the bans as they stand', () => {
         roomStorageLimitBytes: null,
         contactUrl: null,
         roomRetentionSeconds: 3600,
+        voice: null,
+        transcription: null,
       });
       c.set('backend', backend);
       await next();
@@ -786,6 +788,8 @@ describe('closing banned seats', () => {
         roomStorageLimitBytes: null,
         contactUrl: null,
         roomRetentionSeconds: 3600,
+        voice: null,
+        transcription: null,
       });
       c.set('backend', backend);
       await next();

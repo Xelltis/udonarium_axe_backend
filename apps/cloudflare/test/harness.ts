@@ -30,6 +30,8 @@ const socketOf = (ws: WebSocket): TestSocket => {
 export const harness: Harness = {
   // One PUT can store up to the limit for each type.
   assetUpload: null,
+  // In place of the Workers AI binding (TRANSCRIPTION_MODEL_URL), answering as Whisper does.
+  whisper: { url: 'https://model.test/whisper', body: (answer) => answer },
 
   fetch: (request) => exports.default.fetch(request),
 

@@ -299,7 +299,8 @@ export const ROLLED_ATTRIBUTES = [
  * The attributes kept out of a roll result even when the one who asked sends them, and the values
  * put in their place (undefined drops the field). They are what shows besides the text (a stamp,
  * attached pictures, a reply or a quote), the marks of having been altered, the place in the order,
- * and marks that only come later. Axe gives a result only the default value of each.
+ * marks that only come later, and the mark of a line the transcription wrote. Axe gives a result
+ * only the default value of each.
  */
 export const ROLL_NEUTRAL_ATTRIBUTES: Readonly<Record<string, unknown>> = {
   stamp: '',
@@ -313,6 +314,7 @@ export const ROLL_NEUTRAL_ATTRIBUTES: Readonly<Record<string, unknown>> = {
   afterWhisperAt: undefined,
   afterWhisperTo: undefined,
   afterWhisperName: undefined,
+  [TRANSCRIPTION_FIELD]: undefined,
 };
 
 /**

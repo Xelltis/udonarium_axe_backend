@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws';
 import { COME_BACK_CODE, PING, PONG } from '../../../contracts/protocol.js';
 import type { Ban } from '../../core/moderation/bans.js';
 import { expiryKeyOf, readRoomMeta, roomKeysOf } from './keys.js';
-import type { BanControl, Control, Inbound, Outbound, OwnerControl, Relay } from './relay.js';
+import type { BanControl, Control, Inbound, Outbound, OwnerControl, Relay, SpeechControl } from './relay.js';
 import { LEASE_MS, VercelRoom } from './room.js';
 import type { Claim, Conn, ConnSocket, RoomDeps } from './room.js';
 
@@ -240,6 +240,20 @@ export class RoomRuntime {
     await relay.publish(relay.banControlOf(roomKey), { t: 'ban', ban });
   }
 
+  /**
+   * Tells the room's owner what came of a clip of speech (SpeechControl): here when this instance is
+   * the owner, or else through Redis. With no owner, nobody is in the room to write for.
+   */
+  async tellSpeech(roomKey: string, control: SpeechControl): Promise<void> {
+    const open = await this.openRoom(roomKey);
+    if (open && !open.isReleased) {
+      open.speech(control);
+      return;
+    }
+    const relay = this.relay as Relay;
+    await relay.publish(relay.speechControlOf(roomKey), control);
+  }
+
   /** Takes a WebSocket that connected to a room. address is the sender's IP address. */
   attach(ws: WebSocket, roomKey: string, address?: string): void {
     const conn: Conn = {
@@ -462,6 +476,7 @@ export class RoomRuntime {
       );
     });
     await relay.subscribe<BanControl>(relay.banControlOf(room.roomKey), ({ ban }) => room.expel(ban));
+    await relay.subscribe<SpeechControl>(relay.speechControlOf(room.roomKey), (control) => room.speech(control));
   }
 
   /** Stepped down as owner. Has the WebSockets that landed on other instances reconnect. */
@@ -471,6 +486,7 @@ export class RoomRuntime {
     await relay.unsubscribe(relay.inboundOf(room.roomKey));
     await relay.unsubscribe(relay.ownerControlOf(room.roomKey));
     await relay.unsubscribe(relay.banControlOf(room.roomKey));
+    await relay.unsubscribe(relay.speechControlOf(room.roomKey));
     if (room.remotes.length > 0) await relay.publish(relay.controlOf(room.roomKey), { t: 'moved' });
   }
 }

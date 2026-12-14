@@ -7,6 +7,7 @@ import {
   MAX_ROLL_ALIKE,
   MAX_VERSION_STEP,
   SyncEvent,
+  TRANSCRIPTION_FIELD,
 } from '../../contracts/protocol.js';
 import { harness } from '../harness.js';
 import { chatTabList, contextOf, createRoom, eventually, join, listedTabOf } from './room-helpers.js';
@@ -667,6 +668,7 @@ describe('a rolled result', () => {
                 afterWhisperAt: 3,
                 afterWhisperTo: 'user-bob',
                 afterWhisperName: 'Bob',
+                [TRANSCRIPTION_FIELD]: 'pl',
               },
             },
           },
@@ -690,6 +692,7 @@ describe('a rolled result', () => {
       'afterWhisperAt',
       'afterWhisperTo',
       'afterWhisperName',
+      TRANSCRIPTION_FIELD,
     ])
       expect(brought).not.toHaveProperty(field);
   });
