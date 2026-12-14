@@ -99,3 +99,4 @@ Originの確認は、ほかのサイトに置かれたAxeからあなたのサ�
 
 - [SkyWay版の設定項目](/skyway/configuration)
 - [トークン発行のAPI](/reference/token-api)
+- [費用と上限](/operate/costs#skyway版)
