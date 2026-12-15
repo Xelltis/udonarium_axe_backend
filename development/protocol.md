@@ -5,7 +5,7 @@
 
 型と定数は`apps/cloudflare/contracts/protocol.ts`に、例は`apps/cloudflare/contracts/fixtures/`にあります。
 このページの内容と食い違うときは、そちらが正しいものです。
-いまの版は**9**です。
+いまの版は**10**です。
 
 部屋に入るには、`GET /v1/rooms/:roomKey/ws`でWebSocketにつなぎ替えます（→ [部屋のサーバーのAPI](https://xelltis.github.io/udonarium_axe_backend/reference/server-api#get-v1-rooms-roomkey-ws)）。
 
@@ -25,7 +25,7 @@
 ```json
 {
   "type": "hello",
-  "protocolVersion": 9,
+  "protocolVersion": 10,
   "peerId": "a1B2c3XyZq9W8e7r6-",
   "userId": "acct_8c5b7f0e-2c1d-4e3f-9a8b-7c6d5e4f3a2b",
   "password": "secret",
@@ -485,8 +485,8 @@ GMとPLのAxeは、文字起こしが入っているあいだ、自分のマイ�
 
 GMの伏せかたは2通りあります。
 
-- 置き場所で伏せる：`character`・`text-note`・`dice-symbol`・`coin`・`card-stack`の`attributes.location.name`を`concealed`にします。現すと`table`に戻ります
-- 物入れにしまう：`terrain`・`table-mask`・`floor-picture`の親を、卓（`game-table`）の下の物入れ（`board-stash`）にします。現すと親が卓に戻ります。物入れ自体は全員に届けます。PLが押したスイッチも、物入れにものをしまうためです
+- 置き場所で伏せる：`character`・`text-note`・`dice-symbol`・`coin`・`card-stack`・`card`・`range`・`table-ruler`・`effect-field`の`attributes.location.name`を`concealed`にします。現すと`table`に戻ります。カードは卓の上の1枚だけで、手札と山札の中のカードは伏せません（山札は山札ごと伏せます）。伏せたカードは、表向きでも、覗いている人（`owner`）のほかには殻にします
+- 物入れにしまう：`terrain`・`table-mask`・`floor-picture`・`light-source`・`white-board`・`table-ambience`の親を、卓（`game-table`）の下の物入れ（`board-stash`）にします。現すと親が卓に戻ります。物入れ自体は全員に届けます。PLが押したスイッチも、物入れにものをしまうためです
 
 殻は、伏せたものの置き場所だけを残した形です。
 `parentIdentifier`・`majorIndex`・`minorIndex`は残し、`value`を`''`に、`attributes`を`location`の`{ name, x: 0, y: 0 }`だけにします（位置と`surface`も外します）。
@@ -630,4 +630,5 @@ npmには出していません。
 封筒の形を変えたときは、`PROTOCOL_VERSION`を上げます。省略できる欄を足すときと、見せるものや書けるものの決まりを変えたときも上げます。
 版8は、封筒の形を変えずに、この決まりだけを変えました。
 版9は、通話の鍵（`welcome`と`asset-token`の`voice`）と、運営する人が通話を止めたことを知らせる`voice`と、文字起こし（`transcription`と、発言の`transcription`の印と、声の区切りを送る`voice/speech`）を足しました。
+版10は、封筒の形を変えずに、GMが伏せられる種類を7つ足しました（カード・範囲・定規・効果範囲を置き場所で、明かり・ホワイトボード・卓の音を物入れで）。
 版の違うAxeは`protocol-mismatch`で断られ、読み込み直すよう案内されます。

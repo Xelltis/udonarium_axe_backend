@@ -15,7 +15,7 @@
  * Raised when an envelope changes shape, or when what the server shows or lets be written changes.
  * The server refuses a hello of another version with protocol-mismatch.
  */
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 /**
  * The room server's own peer id. It has a shape that cannot clash with a client's id.
@@ -1068,7 +1068,10 @@ export type RoleRejectReason = (typeof ROLE_REJECT_REASONS)[number];
  *   shell is sent (the view shell: syncData keeps parentIdentifier, majorIndex and minorIndex, value
  *   is empty, and attributes holds only location, with its name and 0 for x and y), and nothing under
  *   it is sent. A shell written back keeps the stored contents, taking only location.name and
- *   parentIdentifier from what is sent
+ *   parentIdentifier from what is sent. Concealed by their place are characters, notes, dice, coins,
+ *   decks, cards on the table, ranges, rulers and effect fields; kept in a stash are blocks, masks,
+ *   floor pictures, lights, whiteboards and sounds of the table. A concealed card is shell even face
+ *   up, but to the one peeking at it (attributes.owner)
  * - Notes (to those who cannot see them, when disclosureMode is gm or selected): common/title and
  *   common/text are sent with their characters turned into █ (spaces stay as they are), and
  *   everything under detail is not sent
