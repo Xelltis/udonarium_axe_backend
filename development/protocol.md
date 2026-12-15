@@ -129,18 +129,19 @@ Cloudflare版の見回りは、席が3時間を過ぎて1秒たったときに�
 
 ## サーバーから送るもの
 
-| `type`          | 中身                                                                                                                                                                                                                         | 送るとき                                                                        |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `welcome`       | `protocolVersion`、`peerId`、`authorityPeerId`、`role`、`members`、`serverTime`、`assetToken`、`assetTokenExpiresAt`、`assetUpload`（省略できる）、`keptRole`（ログインした人だけ）、`voice`（通話のある部屋のサーバーだけ） | `hello`が通ったとき                                                             |
-| `join`          | `member`（`peerId`、`userId`、`role`）                                                                                                                                                                                       | 誰かが入ったとき                                                                |
-| `leave`         | `peerId`                                                                                                                                                                                                                     | 誰かが抜けたとき                                                                |
-| `data`          | `from`（送り主のピアID）、`events`                                                                                                                                                                                           | イベントを届けるとき                                                            |
-| `time`          | `serverTime`（Unixミリ秒）                                                                                                                                                                                                   | `time`を受けたとき                                                              |
-| `invite`        | `role`、`invite`、`expiresAt`。GMでないときと、部屋のサーバーにログインが置かれていないときは`invite`と`expiresAt`が`null`                                                                                                   | `invite`を受けたとき                                                            |
-| `asset-token`   | `assetToken`、`expiresAt`（Unixミリ秒）、`role`（その席のいまの役割）、`keptRole`（ログインした人だけ）、`voice`（通話のある部屋のサーバーだけ）                                                                             | `asset-token`を受けたときと、自分の役割が変わったとき                           |
-| `seen`          | `serverTime`（Unixミリ秒）、`members`（それぞれの`peerId`と、最後に届いた時刻の`heardAt`）                                                                                                                                   | `seen`を受けたとき                                                              |
-| `transcription` | `on`、`tab`、`language`、`by`（変えたGMのピアID）、`stopped`（サーバーが自分で切った理由）、`refused`（変えなかった理由）                                                                                                    | 文字起こしが変わったとき（全員に）と、`transcription`を断ったとき（頼んだ人に） |
-| `error`         | `code`、`protocolVersion`                                                                                                                                                                                                    | 接続を閉じる前                                                                  |
+| `type`          | 中身                                                                                                                                                                                                                 | 送るとき                                                                        |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `welcome`       | `protocolVersion`、`peerId`、`authorityPeerId`、`role`、`members`、`serverTime`、`assetToken`、`assetTokenExpiresAt`、`assetUpload`（省略できる）、`keptRole`（ログインした人だけ）、`voice`（通話を使える部屋だけ） | `hello`が通ったとき                                                             |
+| `join`          | `member`（`peerId`、`userId`、`role`）                                                                                                                                                                               | 誰かが入ったとき                                                                |
+| `leave`         | `peerId`                                                                                                                                                                                                             | 誰かが抜けたとき                                                                |
+| `data`          | `from`（送り主のピアID）、`events`                                                                                                                                                                                   | イベントを届けるとき                                                            |
+| `time`          | `serverTime`（Unixミリ秒）                                                                                                                                                                                           | `time`を受けたとき                                                              |
+| `invite`        | `role`、`invite`、`expiresAt`。GMでないときと、部屋のサーバーにログインが置かれていないときは`invite`と`expiresAt`が`null`                                                                                           | `invite`を受けたとき                                                            |
+| `asset-token`   | `assetToken`、`expiresAt`（Unixミリ秒）、`role`（その席のいまの役割）、`keptRole`（ログインした人だけ）、`voice`（通話を使える部屋だけ）                                                                             | `asset-token`を受けたときと、自分の役割が変わったとき                           |
+| `seen`          | `serverTime`（Unixミリ秒）、`members`（それぞれの`peerId`と、最後に届いた時刻の`heardAt`）                                                                                                                           | `seen`を受けたとき                                                              |
+| `transcription` | `on`、`tab`、`language`、`by`（変えたGMのピアID）、`stopped`（サーバーが自分で切った理由）、`refused`（変えなかった理由）                                                                                            | 文字起こしが変わったとき（全員に）と、`transcription`を断ったとき（頼んだ人に） |
+| `voice`         | `voice`（`welcome`と同じ形。通話を止めたときは無い）                                                                                                                                                                 | 運営する人が通話か文字起こしを止めたときと、使えるようにしたとき（全員に）      |
+| `error`         | `code`、`protocolVersion`                                                                                                                                                                                            | 接続を閉じる前                                                                  |
 
 - `welcome`の`role`は、サーバーが決めた自分の役割（`gm`・`pl`・`guest`）です。自分の`PeerCursor`の`role`はこれにします。
 - `welcome`の`members`には、つないだ本人とサーバーは入りません。
@@ -190,6 +191,22 @@ Cloudflare版の見回りは、席が3時間を過ぎて1秒たったときに�
 - 鍵は部屋のアセットのトークンと一緒に新しくなります。`asset-token`には、頼んだときも役割が変わったときも`voice`（`token`と`expiresAt`）が付くので、届いたら入れ替えます。
 - 通話のエンドポイントは鍵に書いた役割ではなく、その席のいまの役割で確かめます。
 - `transcription`は、部屋の文字起こしの状態です（→ [文字起こし](#文字起こし)）。文字起こしの無い部屋のサーバー（`TRANSCRIPTION_MINUTES_PER_DAY`が無いか`0`のもの。Vercel版ではWorkers AIのアカウントが無いものも）では付きません。
+
+### 運営する人が通話を止めたとき
+
+運営する人は管理画面で通話と文字起こしを止められます（→ [通話と文字起こしを止める](https://xelltis.github.io/udonarium_axe_backend/operate/admin#通話と文字起こしを止める)）。
+止めたときと使えるようにし直したときは、人のいる部屋の全員に`voice`が届きます。
+中身の`voice`は`welcome`と同じ形で、鍵はそれぞれの席のものです。
+
+| 届いた`voice`              | 起きたこと                       | Axeがすること                                                                         |
+| -------------------------- | -------------------------------- | ------------------------------------------------------------------------------------- |
+| 無い（`{"type":"voice"}`） | 通話を止めた。文字起こしも止まる | 通話から抜け、通話と文字起こしを出さない。部屋のサーバーは、全員の声をSFUで閉じてある |
+| `transcription`が無い      | 文字起こしだけを止めた           | 文字起こしを出さず、声の区切りを送らない。入っていた文字起こしは切ってある            |
+| `transcription`がある      | 止めていたものを使えるようにした | `welcome`の`voice`と同じに扱う。文字起こしは切れた状態で届く                          |
+
+- 人のいない部屋には、次にだれかの`hello`が通るときに届きます。`hello`を送った本人には`voice`は届かず、`welcome`がいまの状態を伝えます。
+- 止めているあいだは、`welcome`と`asset-token`に`voice`が付きません。通話を出すかどうかは`welcome`と`voice`だけで決めます。
+- 例は`contracts/fixtures/messages.json`の`voice`・`voiceWithoutTranscription`・`voiceStopped`です。
 
 ## サーバーが中身を読むイベント
 
@@ -394,7 +411,7 @@ GMが入れているあいだ、GMとPLのAxeは自分のマイクの声を区�
 | ----------------- | ---------------------------------------------------------------------- |
 | `not-game-master` | GMでない人が頼んだ                                                     |
 | `invalid`         | 入れるときに、タブがタブの一覧の直下に無いか、タブを一度も選んでいない |
-| `unavailable`     | この部屋のサーバーでは文字起こしができない                             |
+| `unavailable`     | この部屋のサーバーでは文字起こしができないか、運営する人が止めている   |
 | `limit`           | その部屋で、今日（UTC）文字にできる分を使い切っている                  |
 
 - 切るのは、タブが消えていても断りません。止めたいときに、いつでも止められるようにするためです。そのとき送ったタブが一覧の直下に無ければ、タブは前のままにします。
@@ -433,17 +450,17 @@ GMとPLのAxeは、文字起こしが入っているあいだ、自分のマイ�
 - クエリの`endedAt`（`SPEECH_ENDED_AT`）に、話し終えた時刻を、サーバーの時計のUnixミリ秒で入れます。サーバーは届いた時刻から60秒前（`SPEECH_ENDED_AT_SLACK_MS`）までの範囲に寄せます。無いときと数でないときは、届いた時刻を使います。
 - 1日（UTC）に文字にできる分は、区切りの長さで数えます。
 
-| 状態とコード                    | 起きるとき                                                                                              |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `401 voice-token-required`      | 通話の鍵が無い・切れた・ほかの部屋のもの                                                                |
-| `403 not-seated`                | 鍵の席に、鍵を受け取った人がいま座っていない                                                            |
-| `403 not-a-player`              | 見学が送った                                                                                            |
-| `409 transcription-off`         | 文字起こしが切れている                                                                                  |
-| `429 transcription-limit`       | その日の分を使い切っている。サーバーが文字起こしを切り、全員に`stopped`が`limit`の`transcription`が届く |
-| `429 rate-limited`              | 送信元ごとの読み出しの上限を超えた                                                                      |
-| `400 invalid-audio`             | WAVの形が違うか、長さか大きさが範囲の外                                                                 |
-| `502 transcription-failed`      | Whisperが失敗した。3回続くと、サーバーが`stopped`を`failed`にして文字起こしを切る                       |
-| `503 transcription-unavailable` | 文字起こしの無い部屋のサーバー                                                                          |
+| 状態とコード                    | 起きるとき                                                                                                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401 voice-token-required`      | 通話の鍵が無い・切れた・ほかの部屋のもの                                                                                                                      |
+| `403 not-seated`                | 鍵の席に、鍵を受け取った人がいま座っていない                                                                                                                  |
+| `403 not-a-player`              | 見学が送った                                                                                                                                                  |
+| `409 transcription-off`         | 文字起こしが切れている                                                                                                                                        |
+| `429 transcription-limit`       | その日の分を使い切っている。サーバーが文字起こしを切り、全員に`stopped`が`limit`の`transcription`が届く                                                       |
+| `429 rate-limited`              | 送信元ごとの読み出しの上限を超えた                                                                                                                            |
+| `400 invalid-audio`             | WAVの形が違うか、長さか大きさが範囲の外                                                                                                                       |
+| `502 transcription-failed`      | Whisperが失敗した。3回続くと、サーバーが`stopped`を`failed`にして文字起こしを切る                                                                             |
+| `503 transcription-unavailable` | 文字起こしの無い部屋のサーバーか、運営する人が通話か文字起こしを止めている。止めてから30秒ほどは、ほかのインスタンスで`409 transcription-off`になることがある |
 
 本文の形は通話のエンドポイントと同じです。例は`contracts/fixtures/http.json`の`speechRefusal`です。
 
@@ -612,5 +629,5 @@ npmには出していません。
 
 封筒の形を変えたときは、`PROTOCOL_VERSION`を上げます。省略できる欄を足すときと、見せるものや書けるものの決まりを変えたときも上げます。
 版8は、封筒の形を変えずに、この決まりだけを変えました。
-版9は、通話の鍵（`welcome`と`asset-token`の`voice`）と文字起こし（`transcription`と、発言の`transcription`の印と、声の区切りを送る`voice/speech`）を足しました。
+版9は、通話の鍵（`welcome`と`asset-token`の`voice`）と、運営する人が通話を止めたことを知らせる`voice`と、文字起こし（`transcription`と、発言の`transcription`の印と、声の区切りを送る`voice/speech`）を足しました。
 版の違うAxeは`protocol-mismatch`で断られ、読み込み直すよう案内されます。

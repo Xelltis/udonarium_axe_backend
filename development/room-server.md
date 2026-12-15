@@ -492,7 +492,7 @@ Cloudflare版とVercel版は、それぞれ部屋の覚え書き（`VoiceBook`�
 文字起こしでは、GMとPLのAxeが、自分のマイクの声を話の切れ目で区切ってWAVにし、`POST /v1/rooms/<鍵>/voice/speech`で送ります（→ [声の区切り](./protocol.md#声の区切り)）。
 受けるのは共有のコードの`src/core/http/routes/voice.ts`（`speech`）です。Cloudflare版でもVercel版でも、区切りを受けたWorkerかインスタンスが、そのままWhisperに送ります。
 
-1. 通話の鍵を確かめ、送信元ごとの読み出しの上限に数えます。文字起こしの無い部屋のサーバーは`503 transcription-unavailable`で断ります。運営する人が設定から外したあとは、部屋が入れたままでも断ります。
+1. 通話の鍵を確かめ、送信元ごとの読み出しの上限に数えます。文字起こしの無い部屋のサーバーは`503 transcription-unavailable`で断ります。運営する人が設定から外したあとは、部屋が入れたままでも断ります。管理画面で止めているあいだも断ります（→ [運営する人が止めたとき](#運営する人が止めたとき)）。
 2. 本文を1MiBまで読み、WAVの形と長さを確かめます（`src/core/voice/speech.ts`の`speechMsOf`）。長さはPCMのバイト数からミリ秒に切り上げて出します。
 3. 区切りを入れてよいかを部屋に尋ねます（`admitSpeech`）。部屋は、鍵の席がいまGMかPLとして座っているかと、文字起こしが入っているかを確かめ、その日（UTC）の長さに区切りの長さを足します。足す前にもう使い切っていれば、文字起こしを切って`429 transcription-limit`で断ります。この区切りで使い切るときは、文字にしてから切ります。
 4. Workers AIのWhisper（`@cf/openai/whisper-large-v3-turbo`）に、文字起こしの言語を付けて送ります。Cloudflare版は`AI`のバインディングで、Vercel版はCloudflareのAPI（`/accounts/<アカウントのID>/ai/run/@cf/openai/whisper-large-v3-turbo`）で送ります。答えの区切りがどれも`no_speech_prob`が0.6より大きければ、何も聞き取れなかったものとします。Whisperは雑音にもそれらしいことばを作るためです。
@@ -505,6 +505,20 @@ Cloudflare版とVercel版は、それぞれ部屋の覚え書き（`VoiceBook`�
 - Vercel版はどのインスタンスでも区切りを受けます。長さと失敗の回数は、Redisのハッシュ`r:<鍵>:speech`（日ごとの長さのフィールドと`failures`）に`HINCRBY`で足し、最後に書いてから2日で消えるようにします。文字起こしの状態は受け持ちが`r:<鍵>:transcription`に書き、区切りを受けたインスタンスはそれを読みます。
 - Vercel版では、書く発言と止めることを受け持ちに渡します（`SpeechControl`）。自分が受け持ちならそのまま渡し、ほかのインスタンスならRedisのチャンネル`r:<鍵>:speech`で送ります。受け持ちの`own`のチャンネルを使わないのは、前の版の受け持ちがそこに届いたものを部屋を消す知らせとして扱うからです。
 - Vercel版の受け持ちは使い切った日を`r:<鍵>:transcription`の`spent`に覚え、その日のうちは入れられないようにします。部屋を消すときは、`r:<鍵>:speech`と`r:<鍵>:transcription`も一緒に消します。
+
+### 運営する人が止めたとき
+
+運営する人が管理画面で通話か文字起こしを止めると（`PUT /admin/api/voice`）、部屋のサーバーは次のようにします。
+
+1. 許しているもの（`VoiceAllowance`の`call`と`transcription`）を、BANと同じ置き場所に置きます。Cloudflare版は`ModerationDurableObject`の`admin_state`の`voice_call`と`voice_transcription`、Vercel版は`mod:pause`の`voiceCall`と`voiceTranscription`です。BANと一緒に読み（`ModerationStore.state`）、写しもBANと一緒に持ちます。Vercel版で緊急停止と同じハッシュに置くのは、読むコマンドを増やさないためです。
+2. 人のいる部屋（`lobby.occupied`）のそれぞれに知らせます（`rooms.allowVoice`）。BANで席を閉じるときと同じく、届かなかった部屋があってもほかの部屋には知らせ、ログに残します。
+3. 部屋は許しているものを覚え（`RoomHost.setVoiceAllowance`）、部屋で使える通話が変わったかを`RoomEngine.allowVoice`で確かめます。通話を止めたら、全員の声を閉じてセッションに聞かせるのも止めます（席が出たときの`hangUp`と同じ）。文字起こしを止めたら、入っていた文字起こしを切ります。そのうえで、全員に`voice`を送ります（→ [運営する人が通話を止めたとき](./protocol.md#運営する人が通話を止めたとき)）。
+
+- 部屋は`hello`のたびに読み直すBANと一緒に、許しているものも読みます。覚えているものと違えば、席に着かせる前に同じことをします。人のいなかった部屋と、知らせが届かなかった部屋は、ここで追いつきます。席に着いたあとでBANをもう一度読むときも同じことをするので、`hello`を待つあいだに知らせが届いても、古い読み込みの値には戻りません。
+- 部屋の中では、`RoomEngine`が`RoomHost.voice`と許しているものを合わせて、使える通話を決めます（`RoomEngine.voice`）。`welcome`と`asset-token`の鍵、文字起こしを入れる頼み、発言を書くことは、これで決めます。席が出たときと見学になったときに声を閉じるのは、許しているものに関わらず、部屋のサーバーが運ぶ通話で行います。
+- Cloudflare版の部屋は許しているものを`voice_state`の`call_allowed`と`transcription_allowed`に置き、メモリにも持ちます。通話の要求は部屋のDurable Objectが答えるので、止めていれば`503 voice-unavailable`で断ります。
+- Vercel版の受け持ちは許しているものを部屋のメタの`voiceCall`と`voiceTranscription`に書きます。通話の要求はどのインスタンスでも答えますが、もともと読む部屋のメタで確かめるので、Redisを読む回数は増えません。自分が受け持つ部屋では、メタを書き終えてから管理画面に答えます。ほかのインスタンスが受け持つ部屋には、Redisのチャンネル`r:<鍵>:call`で知らせます。BANの`ban`のチャンネルを使わないのは、前の版の受け持ちがそこに届いたものをBANとして扱うからです。
+- 文字起こしの声は、受けたインスタンスが持つ写し（`BAN_CACHE_MS`）で確かめます。止めたインスタンスではすぐに、ほかのインスタンスでは最大30秒遅れて`503 transcription-unavailable`になります。そのあいだも、部屋はもう文字起こしを切っているので`409 transcription-off`で断り、Whisperには送りません。
 
 ### テスト
 

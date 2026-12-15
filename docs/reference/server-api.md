@@ -409,7 +409,7 @@ Authorization: Bearer <アセットのトークン>
 - 要求の本文は256KiBまでで、超えると`400 invalid-request`です。
 - 部屋のサーバーは席ごとに、新しいセッションを4つまで覚えます。それより古いセッションは使えなくなり、そこで上げていた声も閉じます。
 - 送信元ごとの読み出しの上限（`READ_LIMITER`）に数えます。超えると`429 rate-limited`です。
-- SFUのアプリかログインの3つが入っていない部屋のサーバーは、`503 voice-unavailable`を返します。SFUに届かなかったときは`502 sfu-unreachable`です。SFUが断ったときは、SFUの状態と本文をそのまま返します。
+- SFUのアプリかログインの3つが入っていない部屋のサーバーと、運営する人が通話を止めている部屋（→ [通話と文字起こしを止める](/operate/admin#通話と文字起こしを止める)）は、`503 voice-unavailable`を返します。SFUに届かなかったときは`502 sfu-unreachable`です。SFUが断ったときは、SFUの状態と本文をそのまま返します。
 - 断るときの本文には`error`のほかに、SFUと同じ形の`errorCode`と`errorDescription`が付きます。
 
 ```json
@@ -429,7 +429,7 @@ Authorization: Bearer <アセットのトークン>
 - 文字起こしが切れていれば`409 transcription-off`です。
 - その部屋がその日（UTC）に文字にできる長さを使い切ったあとは`429 transcription-limit`で、部屋のサーバーが文字起こしを切ります。使い切ることになった区切りは、文字にしてから切ります。
 - Whisperが失敗すると`502 transcription-failed`です。3回続けて失敗すると、部屋のサーバーが文字起こしを切ります。
-- 通話の無い部屋のサーバーは`503 voice-unavailable`を、文字起こしの無い部屋のサーバーは`503 transcription-unavailable`を返します。
+- 通話の無い部屋のサーバーは`503 voice-unavailable`を、文字起こしの無い部屋のサーバーは`503 transcription-unavailable`を返します。運営する人が通話か文字起こしを止めているあいだも`503 transcription-unavailable`です。止めてから30秒ほどは、ほかのインスタンスで`409 transcription-off`になることがあります。
 - 送信元ごとの読み出しの上限（`READ_LIMITER`）に数えます。超えると`429 rate-limited`です。
 - 断るときの本文は通話のエンドポイントと同じ形です。
 
@@ -519,32 +519,34 @@ Axeはログインした人のカーソルにアカウントの名前とアバ�
 - ログインの3つが入っていないときは、`503 login-unavailable`を返します。
 - どの答えにも`Cache-Control: no-store`を付けます。
 
-| メソッド | パス                                               | 内容                                                                                                                          |
-| -------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `GET`    | `/admin/api/rooms`                                 | 部屋の一覧。新しいものから2000件まで。作った人のDiscordのIDとIPアドレス付き                                                   |
-| `GET`    | `/admin/api/rooms/:roomKey/seats`                  | その部屋にいま入っている人                                                                                                    |
-| `GET`    | `/admin/api/rooms/:roomKey/assets`                 | その部屋に置いてある画像と音声（ID、種類、大きさ、名前）                                                                      |
-| `DELETE` | `/admin/api/rooms/:roomKey`                        | 部屋を削除する（GMでなくても）。`204`、無ければ`404 room-not-found`                                                           |
-| `GET`    | `/admin/api/bans`                                  | BANの一覧                                                                                                                     |
-| `POST`   | `/admin/api/bans`                                  | BANする。`201`で、足したBANを返す                                                                                             |
-| `DELETE` | `/admin/api/bans?kind=…&value=…`                   | BANを解く。`204`、無ければ`404 not-found`                                                                                     |
-| `GET`    | `/admin/api/activity`                              | 記録。新しいものから                                                                                                          |
-| `GET`    | `/admin/api/assets?cursor=…`                       | 置き場所にあるすべての部屋のアセット（部屋の鍵、ID、種類、大きさ、名前、置いた時刻）を1ページずつ。続きがあれば`cursor`を返す |
-| `GET`    | `/admin/api/rooms/:roomKey/assets/:sha256/content` | そのアセットの中身。`Content-Security-Policy: default-src 'none'; sandbox`を付ける。見たことを記録に残す                      |
-| `DELETE` | `/admin/api/rooms/:roomKey/assets/:sha256`         | その部屋からアセットを消す。`204`                                                                                             |
-| `POST`   | `/admin/api/assets/:sha256/block`                  | 二度と置かせないようにし、本文の`rooms`（部屋の鍵の配列、2000件まで）から消す。消せた数と消せなかった数を返す                 |
-| `GET`    | `/admin/api/blocked`                               | 二度と置かせないもののIDの一覧                                                                                                |
-| `DELETE` | `/admin/api/blocked/:sha256`                       | また置けるようにする。`204`                                                                                                   |
-| `GET`    | `/admin/api/reports`                               | 参加者からの通報。新しいものから。通報した人も含む                                                                            |
-| `PUT`    | `/admin/api/reports/:id`                           | 通報の状態を変える。本文は`{"status":"done"}`の形（`open`・`done`・`dismissed`）                                              |
-| `GET`    | `/admin/api/pause`                                 | 緊急停止で止めているもの                                                                                                      |
-| `PUT`    | `/admin/api/pause`                                 | 緊急停止で止めるものを決める。本文は`{"rooms":true,"uploads":false,"logins":false}`の形                                       |
-| `GET`    | `/admin/api/tighten`                               | 回数の上限をどれだけ締めているか                                                                                              |
-| `PUT`    | `/admin/api/tighten`                               | 回数の上限を締める。本文は`{"upload":4,"read":1,"room":2,"auth":1}`の形（それぞれ1・2・4・10）                                |
-| `GET`    | `/admin/api/accounts/:discordId`                   | そのDiscordのユーザーIDのアカウント。無ければ`404 not-found`                                                                  |
-| `DELETE` | `/admin/api/accounts/:discordId`                   | そのアカウントを削除する。`204`、無ければ`404 not-found`                                                                      |
-| `GET`    | `/admin/api/settings`                              | いまの設定。秘密の値は、入っているかどうかだけ                                                                                |
-| `GET`    | `/admin/api/storage`                               | 置き場所の使用量（最後に数えたときの大きさ・件数・時刻）と、知らせる量（`ADMIN_STORAGE_ALERT_GB`）                            |
+| メソッド | パス                                               | 内容                                                                                                                              |
+| -------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/admin/api/rooms`                                 | 部屋の一覧。新しいものから2000件まで。作った人のDiscordのIDとIPアドレス付き                                                       |
+| `GET`    | `/admin/api/rooms/:roomKey/seats`                  | その部屋にいま入っている人                                                                                                        |
+| `GET`    | `/admin/api/rooms/:roomKey/assets`                 | その部屋に置いてある画像と音声（ID、種類、大きさ、名前）                                                                          |
+| `DELETE` | `/admin/api/rooms/:roomKey`                        | 部屋を削除する（GMでなくても）。`204`、無ければ`404 room-not-found`                                                               |
+| `GET`    | `/admin/api/bans`                                  | BANの一覧                                                                                                                         |
+| `POST`   | `/admin/api/bans`                                  | BANする。`201`で、足したBANを返す                                                                                                 |
+| `DELETE` | `/admin/api/bans?kind=…&value=…`                   | BANを解く。`204`、無ければ`404 not-found`                                                                                         |
+| `GET`    | `/admin/api/activity`                              | 記録。新しいものから                                                                                                              |
+| `GET`    | `/admin/api/assets?cursor=…`                       | 置き場所にあるすべての部屋のアセット（部屋の鍵、ID、種類、大きさ、名前、置いた時刻）を1ページずつ。続きがあれば`cursor`を返す     |
+| `GET`    | `/admin/api/rooms/:roomKey/assets/:sha256/content` | そのアセットの中身。`Content-Security-Policy: default-src 'none'; sandbox`を付ける。見たことを記録に残す                          |
+| `DELETE` | `/admin/api/rooms/:roomKey/assets/:sha256`         | その部屋からアセットを消す。`204`                                                                                                 |
+| `POST`   | `/admin/api/assets/:sha256/block`                  | 二度と置かせないようにし、本文の`rooms`（部屋の鍵の配列、2000件まで）から消す。消せた数と消せなかった数を返す                     |
+| `GET`    | `/admin/api/blocked`                               | 二度と置かせないもののIDの一覧                                                                                                    |
+| `DELETE` | `/admin/api/blocked/:sha256`                       | また置けるようにする。`204`                                                                                                       |
+| `GET`    | `/admin/api/reports`                               | 参加者からの通報。新しいものから。通報した人も含む                                                                                |
+| `PUT`    | `/admin/api/reports/:id`                           | 通報の状態を変える。本文は`{"status":"done"}`の形（`open`・`done`・`dismissed`）                                                  |
+| `GET`    | `/admin/api/pause`                                 | 緊急停止で止めているもの                                                                                                          |
+| `PUT`    | `/admin/api/pause`                                 | 緊急停止で止めるものを決める。本文は`{"rooms":true,"uploads":false,"logins":false}`の形                                           |
+| `GET`    | `/admin/api/tighten`                               | 回数の上限をどれだけ締めているか                                                                                                  |
+| `PUT`    | `/admin/api/tighten`                               | 回数の上限を締める。本文は`{"upload":4,"read":1,"room":2,"auth":1}`の形（それぞれ1・2・4・10）                                    |
+| `GET`    | `/admin/api/voice`                                 | 部屋で通話と文字起こしを使えるようにしているか（`voice`）と、部屋のサーバーに通話と文字起こしの設定があるか（`carries`）          |
+| `PUT`    | `/admin/api/voice`                                 | 部屋で通話と文字起こしを使えるようにするかを決める。本文は`{"call":true,"transcription":false}`の形。人のいる部屋にはその場で届く |
+| `GET`    | `/admin/api/accounts/:discordId`                   | そのDiscordのユーザーIDのアカウント。無ければ`404 not-found`                                                                      |
+| `DELETE` | `/admin/api/accounts/:discordId`                   | そのアカウントを削除する。`204`、無ければ`404 not-found`                                                                          |
+| `GET`    | `/admin/api/settings`                              | いまの設定。秘密の値は、入っているかどうかだけ                                                                                    |
+| `GET`    | `/admin/api/storage`                               | 置き場所の使用量（最後に数えたときの大きさ・件数・時刻）と、知らせる量（`ADMIN_STORAGE_ALERT_GB`）                                |
 
 ログインとパスキーのためのものです。
 
@@ -629,8 +631,8 @@ Axeはログインした人のカーソルにアカウントの名前とアバ�
 | 502  | `transcription-failed`      | Workers AIが文字起こしの声を文字にできなかった                                                                                                                                                                     |
 | 503  | `login-unavailable`         | ログインの3つが入っていない                                                                                                                                                                                        |
 | 503  | `paused`                    | 運営する人が、部屋を作ることか部屋のアセットを置くことを止めている（→ [緊急停止](/operate/admin#緊急停止)）                                                                                                        |
-| 503  | `transcription-unavailable` | 文字起こしの無い部屋のサーバーに、文字起こしの声を送った                                                                                                                                                           |
-| 503  | `voice-unavailable`         | SFUのアプリかログインの3つが入っていない部屋のサーバーに、通話を頼んだ                                                                                                                                             |
+| 503  | `transcription-unavailable` | 文字起こしの無い部屋のサーバーか、運営する人が通話か文字起こしを止めている部屋に、文字起こしの声を送った                                                                                                           |
+| 503  | `voice-unavailable`         | SFUのアプリかログインの3つが入っていない部屋のサーバーか、運営する人が通話を止めている部屋に、通話を頼んだ                                                                                                         |
 
 `config-invalid`のときは、足りない設定の名前がログに出ます。
 `ADMIN_DISCORD_IDS`を入れていないときは、管理画面と管理画面のAPIに`404 not-found`を返します。
