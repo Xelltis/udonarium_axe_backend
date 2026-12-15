@@ -445,5 +445,6 @@ Deployボタンが作ったリポジトリは、このリポジトリとは別�
 
 - 新しい版が出たら：[新しい版にする](/operate/update)
 - 設定を変えたい：[設定項目](/server/configuration)
+- 通話を使いたい：[通話を使えるようにする](/server/voice)
 - うまくいかない：[困ったとき](/server/troubleshooting)
 - 身内の外にも開く：[運営する](/operate/)
