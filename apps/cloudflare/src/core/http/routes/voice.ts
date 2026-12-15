@@ -101,7 +101,12 @@ const speech = async (c: VoiceContext): Promise<Response> => {
   const caller = callerOf(c);
   if ('status' in caller) return answer(c, caller);
   if (!(await backend.limit(c.req.raw, 'read'))) return answer(c, refusal('rate-limited'));
-  if (!config.transcription) return answer(c, refusal('transcription-unavailable'));
+  // What the operator allows, as this instance read it with the bans a short while ago: it reads
+  // nothing for it. A room that has heard it stopped has turned its transcription off already.
+  const allowed = (await backend.moderation.current()).voice;
+  if (!config.transcription || !allowed.call || !allowed.transcription) {
+    return answer(c, refusal('transcription-unavailable'));
+  }
   const cameAt = Date.now();
   const wav = await bytesOf(c.req.raw, MAX_SPEECH_BODY_BYTES);
   const ms = wav && speechMsOf(wav);

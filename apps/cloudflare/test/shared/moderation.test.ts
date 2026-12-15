@@ -25,6 +25,7 @@ import {
   BanList,
   NO_PAUSE,
   NO_TIGHTEN,
+  VOICE_ALLOWED,
   banCache,
   banValueOf,
   discordIdOf,
@@ -33,7 +34,13 @@ import {
 import type { Ban, ModerationState } from '../../src/core/moderation/bans.js';
 
 /** What the store gives: these bans, and nothing stopped. */
-const stateOf = (bans: Ban[]): ModerationState => ({ bans, pause: NO_PAUSE, tighten: NO_TIGHTEN, blocked: [] });
+const stateOf = (bans: Ban[]): ModerationState => ({
+  bans,
+  pause: NO_PAUSE,
+  tighten: NO_TIGHTEN,
+  blocked: [],
+  voice: VOICE_ALLOWED,
+});
 import type { Seat } from '../../src/core/rooms/host.js';
 
 // The pieces the operator's bans are made of. They touch no room server.
@@ -322,14 +329,17 @@ describe('banCache', () => {
   it('holds what is stopped and what is barred along with the bans, and nothing before the first read', async () => {
     const pause = { rooms: true, uploads: false, logins: true, since: 5 };
     const tighten = { upload: 4, read: 1, room: 2, auth: 1, since: 6 } as const;
-    const cache = banCache(async () => ({ bans: [], pause, tighten, blocked: ['a'.repeat(64)] }));
+    const voice = { call: true, transcription: false };
+    const cache = banCache(async () => ({ bans: [], pause, tighten, blocked: ['a'.repeat(64)], voice }));
 
     expect(new BanList([]).pause).toEqual(NO_PAUSE);
     expect(new BanList([]).tighten).toEqual(NO_TIGHTEN);
     expect(new BanList([]).blocked.size).toBe(0);
+    expect(new BanList([]).voice).toEqual(VOICE_ALLOWED);
     expect((await cache.current()).pause).toEqual(pause);
     expect((await cache.current()).tighten).toEqual(tighten);
     expect((await cache.current()).blocked.has('a'.repeat(64))).toBe(true);
+    expect((await cache.current()).voice).toEqual(voice);
   });
 
   it('does not count a failed read begun before forgetting as a read', async () => {
@@ -369,6 +379,7 @@ describe('moderationOf', () => {
     setPause: async () => undefined,
     setBlocked: async () => undefined,
     setTighten: async () => undefined,
+    setVoice: async () => undefined,
     putBan: async () => undefined,
     deleteBan: async () => true,
     note: async () => undefined,
@@ -395,10 +406,11 @@ describe('moderationOf', () => {
     expect(await moderation.unban('discord', '42')).toBe(true);
     await moderation.setPause(NO_PAUSE);
     await moderation.setTighten(NO_TIGHTEN);
+    await moderation.setVoice(VOICE_ALLOWED);
     await moderation.current();
     await moderation.fresh();
 
-    expect(cache.forget).toHaveBeenCalledTimes(4);
+    expect(cache.forget).toHaveBeenCalledTimes(5);
     expect(cache.current).toHaveBeenCalledTimes(1);
     expect(cache.fresh).toHaveBeenCalledTimes(1);
     expect(await moderation.bans()).toEqual([banOf('discord', '42')]);
@@ -517,6 +529,7 @@ describe('moderationOf', () => {
     expect(alert.mock.calls).toEqual([['storage', { usage, limitBytes: 4 }]]);
     expect(await noModeration.storageUsage()).toBeNull();
     await noModeration.setTighten(NO_TIGHTEN);
+    await noModeration.setVoice(VOICE_ALLOWED);
     await noModeration.putStorageUsage(usage);
     await noModeration.alertStorage(usage, 4);
   });

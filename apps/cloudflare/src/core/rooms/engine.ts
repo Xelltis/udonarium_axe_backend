@@ -55,9 +55,10 @@ import {
 import { SharedFaces, rollLine } from '../dice/roll.js';
 import type { Rolled } from '../dice/roll.js';
 import { BanList, barredBy } from '../moderation/bans.js';
+import type { VoiceAllowance } from '../moderation/bans.js';
 import { decodeFrame, encodeFrame } from './codec.js';
 import { UPLOADER_ROLES, seatedAs } from './host.js';
-import type { RoomHost, RoomStore, Seat } from './host.js';
+import type { RoomHost, RoomStore, Seat, VoiceRoom } from './host.js';
 import {
   FLUSH_DELAY_MS,
   FLUSH_TALLY_MS,
@@ -392,11 +393,50 @@ export class RoomEngine<C extends object> {
   // ---- The voice call ----
 
   /**
+   * The voice call the room has: none where the room server carries none or the operator has stopped
+   * it, and no transcription where it does not transcribe or the operator has stopped that. Hanging up
+   * and silencing seats go by the call the room server carries, so that nothing is left open.
+   */
+  private voice(): VoiceRoom | null {
+    const voice = this.host.voice();
+    if (!voice) return null;
+    const allowed = this.host.voiceAllowance();
+    if (!allowed.call) return null;
+    return allowed.transcription ? voice : { ...voice, transcription: () => null };
+  }
+
+  /**
+   * Goes by what the operator now lets the room use of the voice call, heard from the dashboard or
+   * with a hello. Where that changes what the room has, a call stopped hangs up every seat, a
+   * transcription stopped is turned off, and everyone is told the call as it now stands
+   * (VoiceMessage). Nothing is kept on a room server that carries no call, or once the room is gone.
+   */
+  allowVoice(allowance: VoiceAllowance): void {
+    const carried = this.host.voice();
+    if (!carried || this.host.wiping() || !this.host.room()) return;
+    const kept = this.host.voiceAllowance();
+    if (kept.call === allowance.call && kept.transcription === allowance.transcription) return;
+    const before = this.voice();
+    const transcription = before?.transcription() ?? null;
+    this.host.setVoiceAllowance(allowance);
+    const after = this.voice();
+    const transcribes = !!after?.transcription();
+    if (!!before === !!after && !!transcription === transcribes) return;
+    if (!after) for (const { seat } of this.seats()) carried.hangUp(seat.peerId);
+    if (transcription && !transcribes) {
+      const state = transcription.state();
+      if (state.on) transcription.set({ ...state, on: false });
+    }
+    for (const { conn, seat } of this.seats()) this.post(conn, { type: 'voice', ...this.voiceFor(seat, true) });
+  }
+
+  /**
    * The key to the voice routes for a seat, with the room's transcription in welcome. None on a room
-   * server that carries no call, or that has no login to sign it with.
+   * server that carries no call, or that has no login to sign it with, or while the operator has
+   * stopped the call.
    */
   private voiceFor(seat: Seat, welcome: boolean): { voice?: VoiceWelcome } {
-    const voice = this.host.voice();
+    const voice = this.voice();
     const secret = this.host.sessionSecret();
     if (!voice || !secret) return {};
     const token = signToken<'voice'>(
@@ -415,7 +455,7 @@ export class RoomEngine<C extends object> {
    * the change; a refusal goes to the one who asked alone, with the state as it stands.
    */
   private transcribe(conn: C, seat: Seat, request: TranscriptionRequest): void {
-    const transcription = this.host.voice()?.transcription() ?? null;
+    const transcription = this.voice()?.transcription() ?? null;
     const current = transcription?.state() ?? { on: false, tab: '', language: DEFAULT_TRANSCRIPTION_LANGUAGE };
     const refuse = (refused: TranscriptionRefusal) => this.post(conn, { type: 'transcription', ...current, refused });
     if (seat.role !== 'gm') return refuse('not-game-master');
@@ -433,7 +473,7 @@ export class RoomEngine<C extends object> {
 
   /** The room server turns the transcription off by itself, and tells everyone why. */
   stopTranscription(stopped: TranscriptionStop): void {
-    const transcription = this.host.voice()?.transcription();
+    const transcription = this.voice()?.transcription();
     if (!transcription) return;
     const current = transcription.state();
     if (!current.on) return;
@@ -449,7 +489,7 @@ export class RoomEngine<C extends object> {
    * as many objects as it may; when the tab is gone, the transcription stops.
    */
   transcribed(peerId: string, text: string, endedAt: number): void {
-    const state = this.host.voice()?.transcription()?.state();
+    const state = this.voice()?.transcription()?.state();
     const seat = this.seats().find((each) => each.seat.peerId === peerId)?.seat;
     if (!state?.on || !seat || seat.role === 'guest' || this.host.wiping()) return;
     if (this.store.size >= MAX_OBJECTS) return;
@@ -681,6 +721,8 @@ export class RoomEngine<C extends object> {
         .listed()
         .then(() => this.host.bans())
         .then((bans) => {
+          // A change the room heard from the dashboard while the hello waited is not undone for long.
+          this.allowVoice(bans.voice);
           const seat = this.host.seatOf(conn);
           // A seat closed meanwhile (refused, replaced, the room deleted) is marked refused.
           if (!seat || this.refused.has(conn) || this.gone.has(conn)) return;
@@ -700,6 +742,9 @@ export class RoomEngine<C extends object> {
 
     const room = this.host.room();
     if (!room) return this.refuse(conn, 'room-not-found');
+    // What the operator lets the room use of the call is read with the bans: the room goes by it
+    // before anyone is let in on it, so that a change it did not hear of reaches it here.
+    this.allowVoice(bans.voice);
     if (room.password && !verifyPassword(hello.password ?? '', room.password)) {
       return this.refuse(conn, 'wrong-password');
     }

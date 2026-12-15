@@ -8,7 +8,7 @@ import { hashPassword } from '../core/rooms/password';
 import { RoomEngine } from '../core/rooms/engine';
 import type { RoomInit } from '../core/http/backend';
 import { banCache, seatBarredBy } from '../core/moderation/bans';
-import type { Ban, BanList } from '../core/moderation/bans';
+import type { Ban, BanList, VoiceAllowance } from '../core/moderation/bans';
 import type { RoleBook, RoomEvent, RoomFacts, RoomHost, RoomStore, Seat, VoiceRoom } from '../core/rooms/host';
 import { MAX_SESSIONS_PER_SEAT, UNSEATED_SESSION_KEEP_MS, answerVoice, refusal } from '../core/voice/proxy';
 import type { PushedTrack, VoiceAnswer, VoiceBook, VoiceCall } from '../core/voice/proxy';
@@ -33,6 +33,9 @@ interface VoiceStateRow extends Record<string, SqlStorageValue> {
   speech_ms: number;
   /** How many clips in a row Whisper failed on. */
   failures: number;
+  /** Whether the operator lets the room use the call (1), and its transcription, as the room last heard. */
+  call_allowed: number;
+  transcription_allowed: number;
 }
 
 interface RoomRow extends Record<string, SqlStorageValue> {
@@ -68,6 +71,8 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
   private watchingReady = false;
   /** Whether the tables of the voice call are made in this room's storage. */
   private voiceReady = false;
+  /** What the operator lets the room use of the call, as read from voice_state (null before it is read). */
+  private allowance: VoiceAllowance | null = null;
   private readonly engine = new RoomEngine<WebSocket>(this);
   /** The operator's bans, read afresh for each hello. */
   private readonly banned = banCache(() => this.env.MODERATION.getByName(MODERATION_NAME).state());
@@ -221,8 +226,30 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
     const room = this.roomRow();
     if (!room || this.deleting) return refusal('room-not-found');
     const voice = parseConfig(this.env).voice;
-    if (!voice) return refusal('voice-unavailable');
+    if (!voice || !this.voiceAllowance().call) return refusal('voice-unavailable');
     return answerVoice(call, this.voiceBook, sfuOf(voice), room.room_key);
+  }
+
+  /** Has the room go by what the operator now lets it use of the voice call. */
+  allowVoice(allowance: VoiceAllowance): void {
+    this.engine.allowVoice(allowance);
+  }
+
+  voiceAllowance(): VoiceAllowance {
+    if (!this.allowance) {
+      const state = this.voiceState();
+      this.allowance = { call: state.call_allowed === 1, transcription: state.transcription_allowed === 1 };
+    }
+    return this.allowance;
+  }
+
+  setVoiceAllowance(allowance: VoiceAllowance): void {
+    this.voiceTables().exec(
+      'UPDATE voice_state SET call_allowed = ?, transcription_allowed = ?',
+      allowance.call ? 1 : 0,
+      allowance.transcription ? 1 : 0
+    );
+    this.allowance = allowance;
   }
 
   /**
@@ -426,10 +453,15 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
         speech_day: null,
         speech_ms: 0,
         failures: 0,
+        call_allowed: 1,
+        transcription_allowed: 1,
       };
     }
     return this.voiceTables()
-      .exec<VoiceStateRow>('SELECT transcribing, tab, language, speech_day, speech_ms, failures FROM voice_state')
+      .exec<VoiceStateRow>(
+        `SELECT transcribing, tab, language, speech_day, speech_ms, failures, call_allowed, transcription_allowed
+         FROM voice_state`
+      )
       .one();
   }
 
@@ -475,7 +507,9 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
         language TEXT NOT NULL,
         speech_day TEXT,
         speech_ms INTEGER NOT NULL DEFAULT 0,
-        failures INTEGER NOT NULL DEFAULT 0
+        failures INTEGER NOT NULL DEFAULT 0,
+        call_allowed INTEGER NOT NULL DEFAULT 1,
+        transcription_allowed INTEGER NOT NULL DEFAULT 1
       )`);
       sql.exec(
         "INSERT OR IGNORE INTO voice_state (id, transcribing, tab, language) VALUES (1, 0, '', ?)",

@@ -9,7 +9,8 @@ import type {
   TranscriptionState,
 } from '../../contracts/protocol.js';
 import { ACCESS_TOKEN_SECONDS, signToken } from '../../src/core/auth/tokens.js';
-import { BanList } from '../../src/core/moderation/bans.js';
+import { BanList, VOICE_ALLOWED } from '../../src/core/moderation/bans.js';
+import type { VoiceAllowance } from '../../src/core/moderation/bans.js';
 import { decodeFrame } from '../../src/core/rooms/codec.js';
 import { RoomEngine } from '../../src/core/rooms/engine.js';
 import type {
@@ -224,6 +225,17 @@ export class FakeHost implements RoomHost<FakeConn> {
 
   voice(): VoiceRoom | null {
     return this.calls;
+  }
+
+  /** What the operator lets the room use of the call, as the room last heard. */
+  allowance: VoiceAllowance = VOICE_ALLOWED;
+
+  voiceAllowance(): VoiceAllowance {
+    return this.allowance;
+  }
+
+  setVoiceAllowance(allowance: VoiceAllowance): void {
+    this.allowance = allowance;
   }
 
   /** Connects, and has the room take the connection. address is the sender's IP address. */

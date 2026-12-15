@@ -9,6 +9,8 @@ import { vercelBackend } from '../../../src/server/backend.js';
 import { createServerDeps } from '../../../src/server/deps.js';
 import { connectRedis } from '../../../src/server/redis.js';
 import { roomKeysOf } from '../../../src/server/rooms/keys.js';
+import { VOICE_ALLOWED } from '../../../src/core/moderation/bans.js';
+import { RoomEngine } from '../../../src/core/rooms/engine.js';
 import { MAX_FRAMES_PER_WINDOW } from '../../../src/core/rooms/limits.js';
 import { PART_BYTES } from '../../../src/server/rooms/relay.js';
 import { VercelRoom } from '../../../src/server/rooms/room.js';
@@ -691,6 +693,22 @@ describe('a room whose sockets reach different instances', () => {
     expect(told).toHaveBeenLastCalledWith({ t: 'stop', reason: 'failed' });
     // A room nobody holds has nobody in it to write for.
     await b.runtime.tellSpeech('nobody-here', said);
+  });
+
+  it('tells the room’s owner what the operator lets it use of the call, itself or from another instance', async () => {
+    const { a, b } = await twoInstances();
+    await enter(a, 'alice');
+    const told = vi.spyOn(RoomEngine.prototype, 'allowVoice');
+    const stopped = { call: false, transcription: true };
+
+    await b.runtime.allowVoice('room', stopped);
+    await vi.waitFor(() => expect(told).toHaveBeenCalledWith(stopped));
+    await a.runtime.allowVoice('room', VOICE_ALLOWED);
+
+    expect(told).toHaveBeenLastCalledWith(VOICE_ALLOWED);
+    // A room nobody holds has nobody in it to tell; it hears of it with the next hello.
+    await b.runtime.allowVoice('nobody-here', stopped);
+    expect(told).toHaveBeenCalledTimes(2);
   });
 
   it('deletes the room for the operator from an instance that does not hold it, whoever is GM', async () => {

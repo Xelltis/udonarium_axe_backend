@@ -94,6 +94,7 @@ export const cloudflareBackend = (env: Env, waitUntil: (work: Promise<unknown>) 
       expel: async (roomKey, ban) => {
         await room(roomKey).expel(ban);
       },
+      allowVoice: (roomKey, voice) => room(roomKey).allowVoice(voice),
       voice: (roomKey, call) => room(roomKey).voiceRequest(call),
       admitSpeech: (roomKey, clip, minutesPerDay) => room(roomKey).admitSpeech(clip, minutesPerDay),
       speechHeard: (roomKey, heard) => room(roomKey).speechHeard(heard),

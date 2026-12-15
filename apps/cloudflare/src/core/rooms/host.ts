@@ -1,5 +1,5 @@
 import type { AssetUploadPolicy, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
-import type { BanList } from '../moderation/bans.js';
+import type { BanList, VoiceAllowance } from '../moderation/bans.js';
 import type { ObjectIndex } from './object-index.js';
 import type { PasswordHash } from './password.js';
 
@@ -161,8 +161,18 @@ export interface RoomHost<C extends object> {
    */
   bans(): BanList | Promise<BanList>;
   record(event: RoomEvent, detail: string, value: number): void;
-  /** The voice call, or null when the room server carries none. */
+  /**
+   * The voice call, or null when the room server carries none. It is the call whatever the operator
+   * allows: RoomEngine goes by voiceAllowance.
+   */
   voice(): VoiceRoom | null;
+  /**
+   * What the operator lets the room use of the voice call, as the room last heard it (with a hello, or
+   * from the dashboard). Everything, in a room that has heard nothing.
+   */
+  voiceAllowance(): VoiceAllowance;
+  /** Keeps what the operator lets the room use of the voice call, as just heard. */
+  setVoiceAllowance(allowance: VoiceAllowance): void;
   /** Work that goes on until it is done, even after returning. */
   defer(work: Promise<unknown>): void;
 }

@@ -11,7 +11,15 @@ import type { Activity, ActivityKind } from '../core/moderation/activity';
 import type { Passkey, PasskeyAlgorithm } from '../core/admin/webauthn';
 import type { AlertKind } from '../core/moderation/alerts';
 import { NO_TIGHTEN } from '../core/moderation/bans';
-import type { Ban, BanKind, ModerationState, Pause, Tighten, TightenWeight } from '../core/moderation/bans';
+import type {
+  Ban,
+  BanKind,
+  ModerationState,
+  Pause,
+  Tighten,
+  TightenWeight,
+  VoiceAllowance,
+} from '../core/moderation/bans';
 import {
   ANONYMOUS_RANK,
   MAX_REPORTS,
@@ -191,7 +199,7 @@ export class ModerationDurableObject extends DurableObject<Env> {
       .exec<{ id: string }>('SELECT id FROM blocked_assets')
       .toArray()
       .map((row) => row.id);
-    return { bans: this.bans(), pause: this.pause(), tighten: this.tighten(), blocked };
+    return { bans: this.bans(), pause: this.pause(), tighten: this.tighten(), blocked, voice: this.voice() };
   }
 
   setBlocked(id: string, blocked: boolean): void {
@@ -221,6 +229,25 @@ export class ModerationDurableObject extends DurableObject<Env> {
     }
     if (pause.since === null) sql.exec("DELETE FROM admin_state WHERE name = 'pause_since'");
     else sql.exec("INSERT OR REPLACE INTO admin_state (name, value) VALUES ('pause_since', ?)", pause.since);
+  }
+
+  /**
+   * What the operator lets the rooms use of the voice call. Kept in admin_state, one row for the call
+   * and one for its transcription (0 when stopped); everything is allowed until the operator says.
+   */
+  voice(): VoiceAllowance {
+    const rows = this.ctx.storage.sql
+      .exec<{ name: string; value: number }>("SELECT name, value FROM admin_state WHERE name LIKE 'voice_%'")
+      .toArray();
+    const value = (name: string) => rows.find((row) => row.name === name)?.value;
+    return { call: value('voice_call') !== 0, transcription: value('voice_transcription') !== 0 };
+  }
+
+  setVoice(voice: VoiceAllowance): void {
+    const sql = this.ctx.storage.sql;
+    for (const kind of ['call', 'transcription'] as const) {
+      sql.exec('INSERT OR REPLACE INTO admin_state (name, value) VALUES (?, ?)', `voice_${kind}`, voice[kind] ? 1 : 0);
+    }
   }
 
   putBan(ban: Ban): void {

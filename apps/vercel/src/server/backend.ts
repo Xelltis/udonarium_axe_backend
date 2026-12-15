@@ -170,13 +170,17 @@ export const vercelBackend = (deps: ServerDeps): ServerBackend => {
         return (await redis.hVals(roomKeysOf(key, roomKey).seats)).map((value) => JSON.parse(value) as Seat);
       },
       expel: (roomKey, ban) => runtime.expel(roomKey, ban),
+      allowVoice: (roomKey, voice) => runtime.allowVoice(roomKey, voice),
       /**
        * Answers a voice route on whichever instance the request came to: the seats are read from the
        * copy the owner writes, and the sessions and tracks are kept in Redis.
        */
       voice: async (roomKey, call) => {
         if (!deps.voice) return refusal('voice-unavailable');
-        if (!(await readRoomMeta(redis, key, roomKey))) return refusal('room-not-found');
+        const meta = await readRoomMeta(redis, key, roomKey);
+        if (!meta) return refusal('room-not-found');
+        // What the operator allows, as the room's owner last heard it (it writes it with the room's meta).
+        if (!meta.voice.call) return refusal('voice-unavailable');
         return answerVoice(call, redisVoiceBook(redis, roomKeysOf(key, roomKey)), sfuOf(deps.voice), roomKey);
       },
       /**
@@ -230,6 +234,7 @@ export const storelessBackend = (upgrades: Upgrades): ServerBackend => {
       canDiscard: async () => 'room-not-found',
       seats: none,
       expel: none,
+      allowVoice: none,
       // Without Redis there is no login, so the voice routes answer before they get here.
       voice: none,
       connect: async (request) => {

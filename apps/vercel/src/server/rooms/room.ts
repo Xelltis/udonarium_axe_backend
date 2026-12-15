@@ -1,7 +1,7 @@
 import { COME_BACK_CODE, DEFAULT_TRANSCRIPTION_LANGUAGE } from '../../../contracts/protocol.js';
 import type { AssetUploadPolicy, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
-import { seatBarredBy } from '../../core/moderation/bans.js';
-import type { Ban, BanList } from '../../core/moderation/bans.js';
+import { VOICE_ALLOWED, seatBarredBy } from '../../core/moderation/bans.js';
+import type { Ban, BanList, VoiceAllowance } from '../../core/moderation/bans.js';
 import type { TranscriptionConfig } from '../../core/config/transcription.js';
 import type { VoiceConfig } from '../../core/config/voice.js';
 import { RoomEngine } from '../../core/rooms/engine.js';
@@ -132,6 +132,8 @@ export class VercelRoom implements RoomHost<Conn> {
   private lobbyQueue: Promise<void> = Promise.resolve();
   /** Called when the room is let go. */
   onRelease: () => void = () => undefined;
+  /** What the operator lets the room use of the voice call, as the room last heard (kept in meta). */
+  private allowance: VoiceAllowance = VOICE_ALLOWED;
 
   private constructor(
     private readonly deps: RoomDeps,
@@ -193,6 +195,7 @@ export class VercelRoom implements RoomHost<Conn> {
       new Set(watching),
       { state: transcriptionStateOf(transcription), spentDay: transcription.spent ?? null }
     );
+    room.allowance = meta.voice;
     // The seats an owner that went away left behind are nobody's now: everybody gets back in here.
     room.persist([{ command: 'DEL', key: keys.seats, args: [] }]);
     room.start();
@@ -598,6 +601,27 @@ export class VercelRoom implements RoomHost<Conn> {
       },
     };
     return { transcription: () => transcription, silence: closing(silenceSeat), hangUp: closing(hangUpSeat) };
+  }
+
+  voiceAllowance(): VoiceAllowance {
+    return this.allowance;
+  }
+
+  setVoiceAllowance(allowance: VoiceAllowance): void {
+    this.allowance = allowance;
+    const flag = (allowed: boolean) => (allowed ? '1' : '0');
+    this.persist([
+      {
+        command: 'HSET',
+        key: this.keys.meta,
+        args: ['voiceCall', flag(allowance.call), 'voiceTranscription', flag(allowance.transcription)],
+      },
+    ]);
+  }
+
+  /** Settles once what the room has written so far is in Redis (or could not be). */
+  written(): Promise<void> {
+    return this.writing;
   }
 
   /** Writes as the owner, in order. */

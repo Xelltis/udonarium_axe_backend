@@ -13,6 +13,7 @@ import {
 } from '../../contracts/protocol.js';
 import type { ObjectContext, PeerRole } from '../../contracts/protocol.js';
 import { readToken } from '../../src/core/auth/tokens.js';
+import { BanList, NO_PAUSE, NO_TIGHTEN, VOICE_ALLOWED } from '../../src/core/moderation/bans.js';
 import { MAX_OBJECTS } from '../../src/core/rooms/limits.js';
 import { FakeHost, FakeVoice, SECRET } from './fake-host.js';
 import type { FakeConn } from './fake-host.js';
@@ -446,5 +447,148 @@ describe('a seat in the call', () => {
     roles.push(host.engine.roleOfPeer('gm'));
 
     expect(roles).toEqual(['gm', 'gm', null, null, null, null]);
+  });
+});
+
+describe('what the operator allows of the call', () => {
+  /** The bans as a room server's store gives them, with what the operator allows of the call. */
+  const allowing = (call: boolean, transcription: boolean) =>
+    new BanList([], NO_PAUSE, NO_TIGHTEN, [], { call, transcription });
+
+  /** Lets work that waits on promises already settled run to the end. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('hangs up every seat when the call is stopped, turns its transcription off, and tells everyone', () => {
+    const { host, voice, gm, pl, guest } = table();
+    ask(host, gm, { on: true, tab: 'voice' });
+    for (const conn of [gm, pl, guest]) conn.received.length = 0;
+    const untranscribed = table(new FakeVoice(false));
+
+    host.engine.allowVoice({ call: false, transcription: true });
+    untranscribed.host.engine.allowVoice({ call: false, transcription: true });
+
+    expect(voice?.hungUp).toEqual(['gm', 'pl', 'guest']);
+    expect(voice?.state).toEqual({ on: false, tab: 'voice', language: 'ja' });
+    for (const conn of [gm, pl, guest]) expect(conn.received).toEqual([{ type: 'voice' }]);
+    expect(host.allowance).toEqual({ call: false, transcription: true });
+    expect(untranscribed.voice?.hungUp).toEqual(['gm', 'pl', 'guest']);
+    expect(untranscribed.pl.received).toEqual([{ type: 'voice' }]);
+  });
+
+  it('leaves the room without the call while it is stopped', () => {
+    const { host, gm, pl } = table();
+    host.engine.allowVoice({ call: false, transcription: true });
+    host.bansOf = () => allowing(false, true);
+    gm.received.length = 0;
+
+    ask(host, gm, { on: true, tab: 'voice' });
+    host.engine.transcribed('pl', 'hello', 1);
+    host.engine.stopTranscription('limit');
+    host.engine.receive(pl, encode({ type: 'asset-token' }));
+
+    expect(gm.of('transcription')).toEqual([
+      { type: 'transcription', on: false, tab: '', language: 'ja', refused: 'unavailable' },
+    ]);
+    expect(linesOf(gm)).toEqual([]);
+    expect(pl.of('asset-token')).toHaveLength(1);
+    expect(pl.of('asset-token')[0]?.voice).toBeUndefined();
+    expect(host.join('newcomer').of('welcome')[0]?.voice).toBeUndefined();
+  });
+
+  it('turns only the transcription off when that alone is stopped, and the call goes on', () => {
+    const { host, voice, gm, pl } = table();
+
+    host.engine.allowVoice({ call: true, transcription: false });
+    ask(host, gm, { on: true, tab: 'voice' });
+
+    expect(voice?.hungUp).toEqual([]);
+    expect(voice?.state?.on).toBe(false);
+    expect(pl.received).toEqual([
+      { type: 'voice', voice: { token: expect.any(String), expiresAt: expect.any(Number) } },
+    ]);
+    expect(gm.of('transcription').at(-1)?.refused).toBe('unavailable');
+  });
+
+  it('gives the call back to everyone as welcome gives it once it is allowed again', () => {
+    const { host, voice, pl, guest } = table();
+    host.engine.allowVoice({ call: false, transcription: false });
+    for (const conn of [pl, guest]) conn.received.length = 0;
+
+    host.engine.allowVoice(VOICE_ALLOWED);
+
+    expect(pl.received).toEqual([
+      {
+        type: 'voice',
+        voice: {
+          token: expect.any(String),
+          expiresAt: expect.any(Number),
+          transcription: { on: false, tab: '', language: 'ja' },
+        },
+      },
+    ]);
+    expect(readToken(pl.of('voice')[0]?.voice?.token as string, 'voice', SECRET)).toMatchObject({ peer: 'pl' });
+    expect(readToken(guest.of('voice')[0]?.voice?.token as string, 'voice', SECRET)).toMatchObject({
+      peer: 'guest',
+      role: 'guest',
+    });
+    expect(voice?.hungUp).toEqual(['gm', 'pl', 'guest']);
+  });
+
+  it('tells nobody when nothing the room has changes', () => {
+    const untranscribed = table(new FakeVoice(false));
+    const callless = table(null);
+
+    untranscribed.host.engine.allowVoice(VOICE_ALLOWED);
+    untranscribed.host.engine.allowVoice({ call: true, transcription: false });
+    callless.host.engine.allowVoice({ call: false, transcription: false });
+
+    expect(untranscribed.pl.received).toEqual([]);
+    expect(untranscribed.host.allowance).toEqual({ call: true, transcription: false });
+    expect(callless.pl.received).toEqual([]);
+    expect(callless.host.allowance).toEqual(VOICE_ALLOWED);
+  });
+
+  it('is not kept once the room is gone, or while it is deleted', () => {
+    const { host, voice } = table();
+
+    host.deleting = true;
+    host.engine.allowVoice({ call: false, transcription: false });
+    host.deleting = false;
+    host.facts = null;
+    host.engine.allowVoice({ call: false, transcription: false });
+
+    expect(host.allowance).toEqual(VOICE_ALLOWED);
+    expect(voice?.hungUp).toEqual([]);
+  });
+
+  it('is heard with a hello, before the one saying it is let in', () => {
+    const { host, voice, pl } = table();
+    host.bansOf = () => allowing(false, true);
+
+    const newcomer = host.join('newcomer');
+
+    expect(pl.of('voice')).toEqual([{ type: 'voice' }]);
+    expect(pl.received[0]).toEqual({ type: 'voice' });
+    expect(voice?.hungUp).toEqual(['gm', 'pl', 'guest']);
+    expect(newcomer.of('voice')).toEqual([]);
+    expect(newcomer.of('welcome')[0]?.voice).toBeUndefined();
+  });
+
+  it('is heard again once the room list has the seat, so that news that came while a hello waited stands', async () => {
+    const host = new FakeHost();
+    host.calls = new FakeVoice();
+    const reads: ((bans: BanList) => void)[] = [];
+    host.bansOf = () => new Promise<BanList>((resolve) => reads.push(resolve));
+    const pl = host.join('pl');
+
+    host.engine.allowVoice({ call: false, transcription: true });
+    reads[0]?.(allowing(true, true));
+    await settle();
+    expect(pl.of('welcome')[0]?.voice).toBeDefined();
+    reads[1]?.(allowing(false, true));
+    await settle();
+
+    expect(pl.of('voice')).toEqual([{ type: 'voice' }]);
+    expect(host.allowance).toEqual({ call: false, transcription: true });
   });
 });

@@ -4,7 +4,7 @@ import { array, boolean, maxLength, object, picklist, pipe, regex, safeParse, st
 import { ASSET_ID } from '../../assets/keys.js';
 import type { AdminConfig } from '../../config/admin.js';
 import { TIGHTEN_WEIGHTS } from '../../moderation/bans.js';
-import type { Pause, Tighten } from '../../moderation/bans.js';
+import type { Pause, Tighten, VoiceAllowance } from '../../moderation/bans.js';
 import { REPORT_STATUSES } from '../../moderation/reports.js';
 import type { Report } from '../../moderation/reports.js';
 import type { StorageUsage } from '../../moderation/storage.js';
@@ -28,6 +28,8 @@ const MAX_ROOMS_PER_TAKEDOWN = 2000;
 const DISCORD_ID = /^\d{1,20}$/;
 
 const pauseSchema = object({ rooms: boolean(), uploads: boolean(), logins: boolean() });
+
+const voiceSchema = object({ call: boolean(), transcription: boolean() });
 
 const reportStatusSchema = object({ status: picklist(REPORT_STATUSES) });
 
@@ -63,6 +65,16 @@ export interface AdminStorageResponse {
   limitBytes: number | null;
   /** The most one room may keep (ROOM_STORAGE_LIMIT_MB), or null. */
   roomLimitBytes: number | null;
+}
+
+/** What the operator lets the rooms use of the voice call, and what this room server carries of it. */
+export interface AdminVoiceResponse {
+  voice: VoiceAllowance;
+  /**
+   * Whether this room server carries the call (it has the Realtime SFU's app) and transcribes it. What
+   * it does not carry is not had, whatever is allowed.
+   */
+  carries: VoiceAllowance;
 }
 
 export interface AdminAccountResponse {
@@ -160,6 +172,38 @@ export const adminToolRoutes = (admin: Hono<ServerEnv>): void => {
     await c.var.backend.moderation.setTighten(tighten);
     noteAdmin(c, tight.length > 0 ? `tighten ${tight.map((kind) => `${kind}=${weights[kind]}`).join(',')}` : 'loosen');
     return c.json<{ tighten: Tighten }>({ tighten });
+  });
+
+  // ---- The voice call ----
+
+  // The dashboard is there only with login, which the call needs too.
+  const carriedVoice = (c: AdminContext): VoiceAllowance => {
+    const { voice, transcription } = c.var.config;
+    return { call: voice !== null, transcription: voice !== null && transcription !== null };
+  };
+
+  admin.get('/api/voice', async (c) =>
+    c.json<AdminVoiceResponse>({ voice: (await c.var.backend.moderation.fresh()).voice, carries: carriedVoice(c) })
+  );
+
+  /**
+   * Allows or stops the voice call and its transcription in every room, there and then: a room with
+   * someone in it hangs up its seats or turns its transcription off, and tells them; any other hears
+   * of it when someone next comes in.
+   */
+  admin.put('/api/voice', async (c) => {
+    const { backend } = c.var;
+    const parsed = safeParse(voiceSchema, await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, 'invalid-request');
+    const voice: VoiceAllowance = parsed.output;
+    await backend.moderation.setVoice(voice);
+    const word = (allowed: boolean) => (allowed ? 'on' : 'off');
+    noteAdmin(c, `voice call=${word(voice.call)},transcription=${word(voice.transcription)}`);
+    const telling = (await backend.lobby.occupied()).map((roomKey) => backend.rooms.allowVoice(roomKey, voice));
+    for (const result of await Promise.allSettled(telling)) {
+      if (result.status === 'rejected') console.error('Could not tell a room of the voice call:', result.reason);
+    }
+    return c.json<AdminVoiceResponse>({ voice, carries: carriedVoice(c) });
   });
 
   // ---- Reports from the rooms' seats ----

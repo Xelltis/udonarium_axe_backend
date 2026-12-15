@@ -3,7 +3,7 @@ import type { Profile, Secret, Session } from '../auth/secrets.js';
 import type { AdminConfig } from '../config/admin.js';
 import type { LoginConfig } from '../config/login.js';
 import type { Moderation } from '../moderation/activity.js';
-import type { Ban } from '../moderation/bans.js';
+import type { Ban, VoiceAllowance } from '../moderation/bans.js';
 import type { Seat } from '../rooms/host.js';
 import type { VoiceAnswer, VoiceCall } from '../voice/proxy.js';
 import type { HeardSpeech, SpeechAdmission, SpeechClip } from '../voice/speech.js';
@@ -203,6 +203,8 @@ export interface ServerBackend {
     seats(roomKey: string): Promise<Seat[]>;
     /** Closes the connections in the room that the ban covers. */
     expel(roomKey: string, ban: Ban): Promise<void>;
+    /** Has the room go by what the operator now lets it use of the voice call (RoomEngine.allowVoice). */
+    allowVoice(roomKey: string, voice: VoiceAllowance): Promise<void>;
     /**
      * Answers a request to the room's voice routes, whose voice token has been checked (answerVoice).
      * room-not-found when there is no room.

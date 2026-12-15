@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import http from '../../contracts/fixtures/http.json' with { type: 'json' };
+import messages from '../../contracts/fixtures/messages.json' with { type: 'json' };
 import { AuthorityEvent } from '../../contracts/protocol.js';
 import { readToken } from '../../src/core/auth/tokens.js';
+import type { AdminVoiceResponse } from '../../src/core/http/routes/admin-tools.js';
+import type { Activity } from '../../src/core/moderation/activity.js';
+import { VOICE_ALLOWED } from '../../src/core/moderation/bans.js';
+import type { VoiceAllowance } from '../../src/core/moderation/bans.js';
 import { MAX_SPEECH_BODY_BYTES, MAX_SPEECH_CLIP_MS } from '../../contracts/protocol.js';
 import { MAX_PUSHED_TRACKS, MAX_VOICE_BODY_BYTES } from '../../src/core/voice/proxy.js';
 import { MAX_SPEECH_FAILURES } from '../../src/core/voice/speech.js';
 import { harness } from '../harness.js';
+import { callAdmin } from './admin-helpers.js';
 import { BACKEND, callApi } from './auth-helpers.js';
 import { ORIGIN, SESSION_SECRET, accessTokenFor, freshIp, jsonOf, shapeOf, withinOneWindow } from './helpers.js';
 import { ROOMS, createRoom, eventually, join } from './room-helpers.js';
@@ -716,5 +722,117 @@ describe('a clip of speech for the transcription', () => {
     expect(deleted.status).toBe(204);
     expect(late?.status).toBe(204);
     expect(await refusalOf(failed as Response)).toEqual([502, 'transcription-failed']);
+  });
+});
+
+describe('the operator’s say on the call', () => {
+  /** Sets what the operator lets the rooms use of the call, from the dashboard. */
+  const allow = async (voice: VoiceAllowance) =>
+    jsonOf<AdminVoiceResponse>(await callAdmin('voice', { method: 'PUT', body: voice }));
+
+  /** Whether the operator’s record has that step. */
+  const noted = (detail: string) =>
+    eventually(
+      async () => (await jsonOf<{ activity: Activity[] }>(await callAdmin('activity'))).activity,
+      (entries) => entries.some((entry) => entry.detail === detail)
+    );
+
+  it('stops the call in every room with someone in it at once, and gives it back', async () => {
+    const { roomKey, gm, pl, tokens } = await transcribing();
+    const { seen } = fakeSfu();
+    const session = await sessionOf(roomKey, tokens.pl);
+    await callVoice(roomKey, `sessions/${session}/tracks/new`, tokens.pl, { body: { tracks: [localTrack()] } });
+    try {
+      expect(await jsonOf<AdminVoiceResponse>(await callAdmin('voice'))).toEqual({
+        voice: VOICE_ALLOWED,
+        carries: VOICE_ALLOWED,
+      });
+      expect(await allow({ call: false, transcription: true })).toEqual({
+        voice: { call: false, transcription: true },
+        carries: VOICE_ALLOWED,
+      });
+
+      expect(await until(pl, 'voice')).toEqual(messages.server.voiceStopped);
+      expect(await until(gm, 'voice')).toEqual(messages.server.voiceStopped);
+      expect(await eventually(async () => closedOn(seen, session, ['0']), Boolean)).toBe(true);
+      expect(await refusalOf(await callVoice(roomKey, 'sessions/new', tokens.pl))).toEqual([503, 'voice-unavailable']);
+      expect(await refusalOf(await sendSpeech(roomKey, tokens.pl, wavOf(1000)))).toEqual([
+        503,
+        'transcription-unavailable',
+      ]);
+      expect((await join(roomKey, 'late')).welcome.voice).toBeUndefined();
+    } finally {
+      expect((await allow(VOICE_ALLOWED)).voice).toEqual(VOICE_ALLOWED);
+    }
+
+    const back = await until(pl, 'voice');
+    expect(back.voice).toEqual({
+      token: expect.any(String),
+      expiresAt: expect.any(Number),
+      transcription: { on: false, tab: 'voice', language: 'ja' },
+    });
+    expect(await sessionOf(roomKey, back.voice?.token as string)).toEqual(expect.any(String));
+    expect(await noted('voice call=off,transcription=on')).not.toEqual([]);
+    expect(await noted('voice call=on,transcription=on')).not.toEqual([]);
+    expect((await callAdmin('voice', { method: 'PUT', body: { call: 'no', transcription: true } })).status).toBe(400);
+    expect((await callAdmin('voice', { method: 'PUT', body: '{' })).status).toBe(400);
+  });
+
+  it('stops the transcription alone, turning it off, and the call goes on', async () => {
+    const { roomKey, gm, pl, tokens } = await transcribing();
+    const { heard } = fakeSfu();
+    try {
+      await allow({ call: true, transcription: false });
+
+      expect(await until(pl, 'voice')).toEqual({
+        type: 'voice',
+        voice: { token: expect.any(String), expiresAt: expect.any(Number) },
+      });
+      expect(await refusalOf(await sendSpeech(roomKey, tokens.pl, wavOf(1000)))).toEqual([
+        503,
+        'transcription-unavailable',
+      ]);
+      expect(await sessionOf(roomKey, tokens.pl)).toEqual(expect.any(String));
+      gm.send({ type: 'transcription', on: true, tab: 'voice' });
+      expect((await until(gm, 'transcription', (message) => message.refused !== undefined)).refused).toBe(
+        'unavailable'
+      );
+    } finally {
+      await allow(VOICE_ALLOWED);
+    }
+
+    expect((await until(pl, 'voice')).voice?.transcription).toEqual({ on: false, tab: 'voice', language: 'ja' });
+    expect(heard).toEqual([]);
+  });
+
+  it('reaches a room that had nobody in it when someone next comes in', async () => {
+    const roomKey = await createRoom({}, 'gm');
+    fakeSfu();
+    try {
+      await allow({ call: false, transcription: false });
+      const gm = await join(roomKey, 'gm');
+
+      expect(gm.welcome.voice).toBeUndefined();
+      // The Vercel version's owner writes what it heard with the room's meta, which the routes read.
+      expect(
+        await eventually(
+          async () => (await callVoice(roomKey, 'sessions/new', voiceTokenFor(roomKey, 'gm', { role: 'gm' }))).status,
+          (status) => status === 503
+        )
+      ).toBe(503);
+    } finally {
+      await allow(VOICE_ALLOWED);
+    }
+  });
+
+  it('says what the room server carries of the call', async () => {
+    const carriesOf = async (env: Record<string, string | undefined>) =>
+      (await jsonOf<AdminVoiceResponse>(await callAdmin('voice', { env }))).carries;
+
+    expect(await carriesOf({ TRANSCRIPTION_MINUTES_PER_DAY: '0' })).toEqual({ call: true, transcription: false });
+    expect(await carriesOf({ REALTIME_SFU_APP_ID: undefined, REALTIME_SFU_APP_SECRET: undefined })).toEqual({
+      call: false,
+      transcription: false,
+    });
   });
 });

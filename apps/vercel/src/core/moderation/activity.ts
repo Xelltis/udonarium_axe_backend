@@ -4,7 +4,7 @@ import type { AlertFacts, AlertKind } from './alerts.js';
 import type { Report, ReportStatus } from './reports.js';
 import type { StorageUsage } from './storage.js';
 import { BanList } from './bans.js';
-import type { Ban, BanCache, BanKind, ModerationState, Pause, Tighten } from './bans.js';
+import type { Ban, BanCache, BanKind, ModerationState, Pause, Tighten, VoiceAllowance } from './bans.js';
 
 /**
  * What is written down for the operator, to find who is running up the bill.
@@ -72,6 +72,8 @@ export interface ModerationStore extends AdminStore {
   setPause(pause: Pause): Promise<void>;
   /** Tightens the rate limits as set in it, or lets them go back. */
   setTighten(tighten: Tighten): Promise<void>;
+  /** Keeps what the operator lets the rooms use of the voice call. */
+  setVoice(voice: VoiceAllowance): Promise<void>;
   /** Bars an asset from being served (true), or lets it be again (false). */
   setBlocked(id: string, blocked: boolean): Promise<void>;
   /** Adds a ban, or replaces the one on the same target. */
@@ -128,6 +130,11 @@ export interface Moderation {
    */
   setTighten(tighten: Tighten): Promise<void>;
   /**
+   * Keeps what the operator lets the rooms use of the voice call. This instance reads it again at
+   * once; the rooms hear of it from the dashboard's route.
+   */
+  setVoice(voice: VoiceAllowance): Promise<void>;
+  /**
    * Writes it down after the response, and tells the operator when it calls for an alert. A failure
    * goes to the log and nowhere else.
    */
@@ -180,6 +187,10 @@ export const moderationOf = (
     await store.setTighten(tighten);
     cache.forget();
   },
+  setVoice: async (voice) => {
+    await store.setVoice(voice);
+    cache.forget();
+  },
   note: (entry) => {
     defer(store.note(entry).catch((err: unknown) => console.error('Could not write down what happened:', err)));
     const kind = alert && alertOf(entry);
@@ -211,6 +222,7 @@ export const noModeration: Moderation = {
   setPause: async () => undefined,
   setBlocked: async () => undefined,
   setTighten: async () => undefined,
+  setVoice: async () => undefined,
   note: () => undefined,
   activity: async () => [],
   storageUsage: async () => null,

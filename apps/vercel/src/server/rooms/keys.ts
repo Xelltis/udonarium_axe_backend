@@ -1,4 +1,5 @@
 import type { RoomInit } from '../../core/http/backend.js';
+import type { VoiceAllowance } from '../../core/moderation/bans.js';
 import { hashPassword } from '../../core/rooms/password.js';
 import type { PasswordHash } from '../../core/rooms/password.js';
 import type { KeyOf, Redis } from '../redis.js';
@@ -9,7 +10,9 @@ import type { StoreKeys } from './store.js';
 // What is kept in Redis for each room.
 //
 //   r:<key>:meta   HASH  roomKey, roomId, name, salt, hash (of the password, base64), host, createdAt,
-//                        emptiedAt, deleting.
+//                        emptiedAt, deleting, and voiceCall and voiceTranscription: what the operator
+//                        lets the room use of the voice call as the room last heard ("0" when
+//                        stopped, missing until it hears otherwise). Those two are written by the owner.
 //   r:<key>:roles  HASH  user id → role (for each person who has come in logged in).
 //   r:<key>:watching SET user ids of those logged in who watch as a guest, keeping their role.
 //   r:<key>:seats  HASH  connection id → JSON of the seat (who is in now, so that the server can ask
@@ -60,6 +63,8 @@ export interface RoomMeta {
   roomKey: string;
   password: PasswordHash | null;
   host: string;
+  /** What the operator lets the room use of the voice call, as the room last heard. */
+  voice: VoiceAllowance;
 }
 
 const base64Of = (bytes: ArrayBuffer): string => Buffer.from(bytes).toString('base64');
@@ -108,5 +113,6 @@ export const readRoomMeta = async (redis: Redis, key: KeyOf, roomKey: string): P
     roomKey,
     password: meta.salt && meta.hash ? { salt: bytesOf(meta.salt), hash: bytesOf(meta.hash) } : null,
     host: meta.host,
+    voice: { call: meta.voiceCall !== '0', transcription: meta.voiceTranscription !== '0' },
   };
 };
