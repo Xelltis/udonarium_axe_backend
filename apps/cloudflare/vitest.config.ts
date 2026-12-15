@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 
@@ -5,6 +9,17 @@ import { defineConfig } from 'vitest/config';
 // default level it says each time that it read .dev.vars, the secrets for npm run dev (the
 // bindings below stand in for them).
 process.env.WRANGLER_LOG ??= 'warn';
+
+// The plugin reads .dev.vars as wrangler dev does, so a setting written there for npm run dev would
+// reach the tests as well (a TURN key would add TURN to the ICE servers). Every setting
+// .dev.vars.example names is left empty, which is the same as not set, unless the bindings below give it.
+const unset = Object.fromEntries(
+  [
+    ...readFileSync(join(dirname(fileURLToPath(import.meta.url)), '.dev.vars.example'), 'utf8').matchAll(
+      /^#?\s*([A-Z][A-Z0-9_]*)=/gm
+    ),
+  ].map(([, name]) => [name, ''])
+);
 
 export default defineConfig({
   plugins: [
@@ -15,6 +30,7 @@ export default defineConfig({
       remoteBindings: false,
       miniflare: {
         bindings: {
+          ...unset,
           ACCESS_CONTROL_ALLOW_ORIGIN: 'https://app.example,http://localhost:4200',
           DISCORD_CLIENT_ID: 'test-client',
           DISCORD_CLIENT_SECRET: 'test-client-secret',
