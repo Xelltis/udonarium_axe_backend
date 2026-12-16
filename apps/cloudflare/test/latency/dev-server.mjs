@@ -18,6 +18,7 @@ export default async function setup({ provide }) {
     [
       'wrangler',
       'dev',
+      '--local',
       '--port',
       String(PORT),
       '--persist-to',

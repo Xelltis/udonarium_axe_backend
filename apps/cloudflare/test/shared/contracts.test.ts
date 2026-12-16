@@ -22,6 +22,10 @@ import {
   ROLE_REJECT_REASONS,
   ROLL_REJECT_REASONS,
   SyncEvent,
+  TRANSCRIPTION_FIELD,
+  TRANSCRIPTION_LANGUAGE,
+  TRANSCRIPTION_REFUSALS,
+  TRANSCRIPTION_STOPS,
   judgeUpdate,
 } from '../../contracts/protocol.js';
 import type { UpdateVerdict } from '../../contracts/protocol.js';
@@ -63,6 +67,16 @@ describe('the message contract', () => {
   it('speaks the version the examples are written in', () => {
     expect(messages.client.hello.protocolVersion).toBe(PROTOCOL_VERSION);
     expect(messages.server.welcome.protocolVersion).toBe(PROTOCOL_VERSION);
+    expect(messages.server.welcomeWithVoice.protocolVersion).toBe(PROTOCOL_VERSION);
+  });
+
+  it('gives each transcription example a reason the server can give, in a language it takes', () => {
+    const { transcription, transcriptionStopped, transcriptionRefused, welcomeWithVoice } = messages.server;
+
+    expect(TRANSCRIPTION_STOPS).toContain(transcriptionStopped.stopped);
+    expect(TRANSCRIPTION_REFUSALS).toContain(transcriptionRefused.refused);
+    for (const { language } of [transcription, transcriptionStopped, welcomeWithVoice.voice.transcription])
+      expect(language).toMatch(TRANSCRIPTION_LANGUAGE);
   });
 });
 
@@ -73,6 +87,12 @@ describe('the event contract', () => {
     expect(events.rollRejectReasons).toEqual([...ROLL_REJECT_REASONS]);
     expect(ROLE_REJECT_REASONS).toContain(events.roleRejected.reason);
     expect(ROLL_REJECT_REASONS).toContain(events.rollRejected.reason);
+    expect(events.transcriptionRefusals).toEqual([...TRANSCRIPTION_REFUSALS]);
+    expect(events.transcriptionStops).toEqual([...TRANSCRIPTION_STOPS]);
+  });
+
+  it('marks a transcribed line with the peer id of the seat that said it', () => {
+    expect(events.transcriptionLine.syncData.attributes[TRANSCRIPTION_FIELD]).toMatch(protocol.ROOM_PEER_ID_PATTERN);
   });
 
   it.each(Object.entries(events.rollRequests))('rolls the request %s', (_name, request) => {

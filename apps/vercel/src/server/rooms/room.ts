@@ -1,9 +1,19 @@
-import { COME_BACK_CODE } from '../../../contracts/protocol.js';
-import type { AssetUploadPolicy, PeerRole } from '../../../contracts/protocol.js';
-import { seatBarredBy } from '../../core/moderation/bans.js';
-import type { Ban, BanList } from '../../core/moderation/bans.js';
+import { COME_BACK_CODE, DEFAULT_TRANSCRIPTION_LANGUAGE } from '../../../contracts/protocol.js';
+import type { AssetUploadPolicy, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
+import { VOICE_ALLOWED, seatBarredBy } from '../../core/moderation/bans.js';
+import type { Ban, BanList, VoiceAllowance } from '../../core/moderation/bans.js';
+import type { TranscriptionConfig } from '../../core/config/transcription.js';
+import type { VoiceConfig } from '../../core/config/voice.js';
 import { RoomEngine } from '../../core/rooms/engine.js';
-import type { RoleBook, RoomEvent, RoomFacts, RoomHost, Seat } from '../../core/rooms/host.js';
+import type {
+  RoleBook,
+  RoomEvent,
+  RoomFacts,
+  RoomHost,
+  RoomTranscription,
+  Seat,
+  VoiceRoom,
+} from '../../core/rooms/host.js';
 import type { TombstoneLimits } from '../../core/rooms/object-index.js';
 import type { RedisLobby } from '../lobby.js';
 import { binaryOf } from '../redis.js';
@@ -13,6 +23,10 @@ import type { Op } from './fence.js';
 import { expiryKeyOf, readRoomMeta, roomKeysOf } from './keys.js';
 import type { RoomKeys, RoomMeta } from './keys.js';
 import { RedisRoomStore } from './store.js';
+import type { SpeechControl } from './relay.js';
+import { hangUpSeat, silenceSeat, transcriptionStateOf } from './voice.js';
+import { sfuOf } from '../../core/voice/sfu.js';
+import { dayOf } from '../../core/voice/speech.js';
 
 /** How long the owner's lease lasts (milliseconds). The owner extends it every LEASE_RENEW_MS. */
 export const LEASE_MS = 15_000;
@@ -80,6 +94,10 @@ export interface RoomDeps {
   readBans: () => Promise<BanList>;
   /** Work that goes on to the end even after the response is sent. */
   defer: (work: Promise<unknown>) => void;
+  /** The Realtime SFU app the voice call goes through. Null when the room server carries no call. */
+  voice: VoiceConfig | null;
+  /** The transcription of the call. Null when the room server does not transcribe. */
+  transcription: TranscriptionConfig | null;
   tombstoneLimits?: TombstoneLimits;
   /** The intervals of the lease and the check (milliseconds). The tests make them short. */
   timing?: { leaseMs: number; renewMs: number; tickMs: number };
@@ -88,6 +106,12 @@ export interface RoomDeps {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The room's transcription as the owner keeps it, and the day (UTC) the room used up its minutes. */
+interface KeptTranscription {
+  state: TranscriptionState;
+  spentDay: string | null;
+}
 
 /**
  * One room. While this instance is the room's owner (holds the lease), it keeps the room's state in
@@ -108,6 +132,8 @@ export class VercelRoom implements RoomHost<Conn> {
   private lobbyQueue: Promise<void> = Promise.resolve();
   /** Called when the room is let go. */
   onRelease: () => void = () => undefined;
+  /** What the operator lets the room use of the voice call, as the room last heard (kept in meta). */
+  private allowance: VoiceAllowance = VOICE_ALLOWED;
 
   private constructor(
     private readonly deps: RoomDeps,
@@ -117,7 +143,11 @@ export class VercelRoom implements RoomHost<Conn> {
     private readonly lease: string,
     private readonly roleMap: Map<string, PeerRole>,
     private readonly objects: RedisRoomStore | null,
-    private readonly watchers = new Set<string>()
+    private readonly watchers = new Set<string>(),
+    private readonly transcription: KeptTranscription = {
+      state: { on: false, tab: '', language: DEFAULT_TRANSCRIPTION_LANGUAGE },
+      spentDay: null,
+    }
   ) {}
 
   /**
@@ -148,10 +178,11 @@ export class VercelRoom implements RoomHost<Conn> {
     const write = async (ops: Op[]) => {
       if (!(await fencedWrite(deps.redis, keys, lease, ops))) room.stepDown();
     };
-    const [roles, watching, objects] = await Promise.all([
+    const [roles, watching, objects, transcription] = await Promise.all([
       deps.redis.hGetAll(keys.roles),
       deps.redis.sMembers(keys.watching),
       RedisRoomStore.load(binaryOf(deps.redis), keys, write, deps.tombstoneLimits),
+      deps.redis.hGetAll(keys.transcription),
     ]);
     const room: VercelRoom = new VercelRoom(
       deps,
@@ -161,8 +192,10 @@ export class VercelRoom implements RoomHost<Conn> {
       lease,
       new Map(Object.entries(roles) as [string, PeerRole][]),
       objects,
-      new Set(watching)
+      new Set(watching),
+      { state: transcriptionStateOf(transcription), spentDay: transcription.spent ?? null }
     );
+    room.allowance = meta.voice;
     // The seats an owner that went away left behind are nobody's now: everybody gets back in here.
     room.persist([{ command: 'DEL', key: keys.seats, args: [] }]);
     room.start();
@@ -514,6 +547,83 @@ export class VercelRoom implements RoomHost<Conn> {
     this.deps.defer(work);
   }
 
+  /**
+   * What an instance a clip of speech came to tells the owner: to write what Whisper heard as the
+   * seat's line, or to turn the transcription off.
+   */
+  speech(control: SpeechControl): void {
+    if (!this.meta || this.released) return;
+    if (control.t === 'said') return this.engine.transcribed(control.peerId, control.text, control.endedAt);
+    if (control.reason === 'limit') {
+      const day = dayOf();
+      this.transcription.spentDay = day;
+      this.persist([{ command: 'HSET', key: this.keys.transcription, args: ['spent', day] }]);
+    }
+    this.engine.stopTranscription(control.reason);
+  }
+
+  /** The voice call, and its transcription where the room server transcribes. */
+  voice(): VoiceRoom | null {
+    const voice = this.deps.voice;
+    if (!voice) return null;
+    // At once, so that what the seat pushes after it comes back is not closed with it. Then again once
+    // the seat's change has reached the copy of the seats: a request another instance answered meanwhile
+    // read the copy from before it. (The seat cannot push again before its own change reaches the copy
+    // after this one.) Not for a seat closed once the room has been let go: those (moved) go on to the
+    // next owner with what they pushed.
+    const closing = (close: typeof silenceSeat) => (peerId: string) => {
+      if (this.released) return;
+      const run = () => close(this.deps.redis, this.keys, sfuOf(voice), peerId);
+      this.deps.defer(
+        Promise.all([
+          run(),
+          Promise.resolve()
+            .then(() => this.writing)
+            .then(run),
+        ])
+      );
+    };
+    const kept = this.transcription;
+    const transcription: RoomTranscription | null = this.deps.transcription && {
+      state: () => kept.state,
+      spent: () => kept.spentDay === dayOf(),
+      set: (state) => {
+        kept.state = state;
+        // A run of failures ends with any change: turned on again, it starts afresh.
+        this.persist([
+          {
+            command: 'HSET',
+            key: this.keys.transcription,
+            args: ['on', state.on ? '1' : '0', 'tab', state.tab, 'language', state.language],
+          },
+          { command: 'HDEL', key: this.keys.speech, args: ['failures'] },
+        ]);
+      },
+    };
+    return { transcription: () => transcription, silence: closing(silenceSeat), hangUp: closing(hangUpSeat) };
+  }
+
+  voiceAllowance(): VoiceAllowance {
+    return this.allowance;
+  }
+
+  setVoiceAllowance(allowance: VoiceAllowance): void {
+    this.allowance = allowance;
+    const flag = (allowed: boolean) => (allowed ? '1' : '0');
+    this.persist([
+      {
+        command: 'HSET',
+        key: this.keys.meta,
+        args: ['voiceCall', flag(allowance.call), 'voiceTranscription', flag(allowance.transcription)],
+      },
+    ]);
+  }
+
+  /** Settles once what the room has written so far is in Redis (or could not be). */
+  written(): Promise<void> {
+    return this.writing;
+  }
+
   /** Writes as the owner, in order. */
   private persist(ops: Op[]): void {
     this.writing = this.writing
@@ -540,6 +650,10 @@ export const wipeRoom = async (redis: Redis, key: KeyOf, roomKey: string): Promi
       keys.tombstones,
       keys.chunked,
       keys.epoch,
+      keys.voiceSessions,
+      keys.voiceTracks,
+      keys.transcription,
+      keys.speech,
       ...chunked.map(keys.chunks),
     ])
     .zRem(expiryKeyOf(key), roomKey)

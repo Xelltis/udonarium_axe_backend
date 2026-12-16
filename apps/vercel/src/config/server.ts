@@ -1,4 +1,16 @@
-import { integer, minValue, number, object, optional, pipe, safeParse, string, summarize, transform } from 'valibot';
+import {
+  check,
+  integer,
+  minValue,
+  number,
+  object,
+  optional,
+  pipe,
+  safeParse,
+  string,
+  summarize,
+  transform,
+} from 'valibot';
 
 import {
   adminContactOf,
@@ -13,6 +25,9 @@ import {
 } from '../core/config/admin.js';
 import { roomStorageEntries, roomStorageLimitOf, roomStorageValid } from '../core/config/rooms.js';
 import { ConfigError, loginComplete, loginEntries, loginOf, sessionSecretLongEnough } from '../core/config/login.js';
+import { minutesPerDayOf, transcriptionEntries, transcriptionMinutesValid } from '../core/config/transcription.js';
+import type { TranscriptionConfig } from '../core/config/transcription.js';
+import { voiceApiUrlValid, voiceEntries, voiceOf, voicePairsComplete } from '../core/config/voice.js';
 import type { LoginConfig } from '../core/config/login.js';
 import type { ServerConfig } from '../core/http/backend.js';
 
@@ -31,6 +46,9 @@ export const DEFAULT_ROOM_SOCKET_SECONDS = 280;
 const MIN_ROOM_SOCKET_SECONDS = 60;
 
 const DEFAULT_REDIS_KEY_PREFIX = 'axe:';
+
+/** Where Cloudflare's API is, unless WORKERS_AI_API_URL says otherwise. Workers AI is under it. */
+export const CLOUDFLARE_API_URL = 'https://api.cloudflare.com/client/v4';
 
 const integerOf = (fallback: number, least: number) =>
   optional(pipe(string(), transform(Number), number(), integer(), minValue(least)), String(fallback));
@@ -51,6 +69,11 @@ const serverSchema = pipe(
     ...loginEntries,
     ...adminEntries,
     ...roomStorageEntries,
+    ...voiceEntries,
+    ...transcriptionEntries,
+    WORKERS_AI_ACCOUNT_ID: optional(string()),
+    WORKERS_AI_API_TOKEN: optional(string()),
+    WORKERS_AI_API_URL: optional(string()),
   }),
   loginComplete(),
   sessionSecretLongEnough(),
@@ -58,14 +81,44 @@ const serverSchema = pipe(
   adminWebhookValid(),
   adminStorageAlertValid(),
   roomStorageValid(),
-  adminContactValid()
+  adminContactValid(),
+  voicePairsComplete(),
+  voiceApiUrlValid(),
+  transcriptionMinutesValid(),
+  check(
+    (env) => Boolean(env.WORKERS_AI_ACCOUNT_ID) === Boolean(env.WORKERS_AI_API_TOKEN),
+    'WORKERS_AI_ACCOUNT_ID and WORKERS_AI_API_TOKEN must be set together'
+  ),
+  check((env) => {
+    if (!env.WORKERS_AI_API_URL) return true;
+    try {
+      return ['http:', 'https:'].includes(new URL(env.WORKERS_AI_API_URL).protocol);
+    } catch {
+      return false;
+    }
+  }, 'WORKERS_AI_API_URL must be an http:// or https:// URL')
 );
 
 /** The store for the rooms' assets. */
 export type BlobConfig = { kind: 'vercel' } | { kind: 'local'; dir: string };
 
+/** Turning speech into text with Workers AI, through Cloudflare's REST API. */
+export interface WorkersAiTranscription extends TranscriptionConfig {
+  /** The Cloudflare account whose Workers AI is used. */
+  accountId: string;
+  /** An API token of the account that may use Workers AI. */
+  apiToken: string;
+  /** The base of Cloudflare's API, without a trailing slash. */
+  apiUrl: string;
+}
+
 /** The settings of the Vercel version's room server. */
 export interface VercelServerConfig extends ServerConfig {
+  /**
+   * Transcription of the call. Null without the call, without the Workers AI keys, or unless
+   * TRANSCRIPTION_MINUTES_PER_DAY is set above 0, as Workers AI is billed for what it hears.
+   */
+  transcription: WorkersAiTranscription | null;
   /** Seconds from when the last person leaves a room until the room is deleted. */
   roomRetentionSeconds: number;
   /** Seconds before the server closes a room's WebSocket itself and has it reconnect. */
@@ -115,6 +168,8 @@ export const parseServerConfig = (env: unknown): VercelServerConfig => {
   if (login && !blob) {
     throw new ConfigError('BLOB_READ_WRITE_TOKEN or BLOB_STORE_ID is needed for room assets');
   }
+  const voice = voiceOf(parsed);
+  const minutesPerDay = minutesPerDayOf(parsed);
   return {
     allowedOrigins: parsed.ACCESS_CONTROL_ALLOW_ORIGIN.split(',')
       .map((origin) => origin.trim())
@@ -125,6 +180,16 @@ export const parseServerConfig = (env: unknown): VercelServerConfig => {
     storageAlertBytes: adminStorageAlertOf(parsed),
     roomStorageLimitBytes: roomStorageLimitOf(parsed),
     contactUrl: adminContactOf(parsed),
+    voice,
+    transcription:
+      voice && minutesPerDay > 0 && parsed.WORKERS_AI_ACCOUNT_ID
+        ? {
+            minutesPerDay,
+            accountId: parsed.WORKERS_AI_ACCOUNT_ID,
+            apiToken: parsed.WORKERS_AI_API_TOKEN as string,
+            apiUrl: (parsed.WORKERS_AI_API_URL || CLOUDFLARE_API_URL).replace(/\/+$/, ''),
+          }
+        : null,
     roomRetentionSeconds: parsed.ROOM_RETENTION_HOURS * HOUR_SECONDS,
     roomSocketSeconds: parsed.ROOM_SOCKET_SECONDS,
     redisUrl,

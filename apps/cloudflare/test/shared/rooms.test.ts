@@ -178,10 +178,16 @@ describe('joining a room', () => {
       assetToken: expect.any(String),
       assetTokenExpiresAt: expect.any(Number),
       ...(harness.assetUpload ? { assetUpload: harness.assetUpload } : {}),
+      voice: {
+        token: expect.any(String),
+        expiresAt: expect.any(Number),
+        transcription: { on: false, tab: '', language: 'ja' },
+      },
     });
     expect(keysOf(welcome)).toEqual(
-      keysOf(harness.assetUpload ? messages.server.welcomeWithUpload : messages.server.welcome)
+      keysOf({ ...(harness.assetUpload ? messages.server.welcomeWithUpload : messages.server.welcome), voice: {} })
     );
+    expect(keysOf(welcome.voice as object)).toEqual(keysOf(messages.server.welcomeWithVoice.voice));
     expect(catalog).toEqual([{ eventName: SyncEvent.CATALOG, data: [], sendFrom: AUTHORITY_PEER_ID }]);
   });
 

@@ -1,4 +1,5 @@
 import type { RoomInit } from '../../core/http/backend.js';
+import type { VoiceAllowance } from '../../core/moderation/bans.js';
 import { hashPassword } from '../../core/rooms/password.js';
 import type { PasswordHash } from '../../core/rooms/password.js';
 import type { KeyOf, Redis } from '../redis.js';
@@ -9,11 +10,22 @@ import type { StoreKeys } from './store.js';
 // What is kept in Redis for each room.
 //
 //   r:<key>:meta   HASH  roomKey, roomId, name, salt, hash (of the password, base64), host, createdAt,
-//                        emptiedAt, deleting.
+//                        emptiedAt, deleting, and voiceCall and voiceTranscription: what the operator
+//                        lets the room use of the voice call as the room last heard ("0" when
+//                        stopped, missing until it hears otherwise). Those two are written by the owner.
 //   r:<key>:roles  HASH  user id → role (for each person who has come in logged in).
 //   r:<key>:watching SET user ids of those logged in who watch as a guest, keeping their role.
 //   r:<key>:seats  HASH  connection id → JSON of the seat (who is in now, so that the server can ask
 //                        whether they may store assets).
+//   r:<key>:voice:sessions HASH session id → JSON of the seat that made it (peerId, userId, at).
+//   r:<key>:voice:tracks   HASH JSON of [session id, mid] → JSON of a track pushed and not closed.
+//                        Any instance answers the voice routes, so these two are written straight
+//                        to Redis, not by the owner.
+//   r:<key>:transcription HASH on ('1' or '0'), tab, language, and spent: the day (UTC) the room used
+//                        up its minutes. Written by the owner.
+//   r:<key>:speech HASH day (UTC) → milliseconds of speech let in that day, and failures: clips in a row
+//                        Whisper failed on. Written straight to Redis by any instance a clip comes to,
+//                        and gone two days after the last.
 //   r:<key>:lease  STR   The room's owner (instance:epoch). The owner keeps extending it.
 //   r:<key>:epoch  STR   A number raised each time the owner changes.
 //   rooms:expiry   ZSET  room key → when to delete the room. While people are in, the owner keeps
@@ -24,6 +36,10 @@ export interface RoomKeys extends StoreKeys, Fence {
   watching: string;
   seats: string;
   epoch: string;
+  voiceSessions: string;
+  voiceTracks: string;
+  transcription: string;
+  speech: string;
 }
 
 export const roomKeysOf = (key: KeyOf, roomKey: string): RoomKeys => ({
@@ -34,6 +50,10 @@ export const roomKeysOf = (key: KeyOf, roomKey: string): RoomKeys => ({
   seats: key('r', roomKey, 'seats'),
   lease: key('r', roomKey, 'lease'),
   epoch: key('r', roomKey, 'epoch'),
+  voiceSessions: key('r', roomKey, 'voice', 'sessions'),
+  voiceTracks: key('r', roomKey, 'voice', 'tracks'),
+  transcription: key('r', roomKey, 'transcription'),
+  speech: key('r', roomKey, 'speech'),
 });
 
 export const expiryKeyOf = (key: KeyOf): string => key('rooms', 'expiry');
@@ -43,6 +63,8 @@ export interface RoomMeta {
   roomKey: string;
   password: PasswordHash | null;
   host: string;
+  /** What the operator lets the room use of the voice call, as the room last heard. */
+  voice: VoiceAllowance;
 }
 
 const base64Of = (bytes: ArrayBuffer): string => Buffer.from(bytes).toString('base64');
@@ -91,5 +113,6 @@ export const readRoomMeta = async (redis: Redis, key: KeyOf, roomKey: string): P
     roomKey,
     password: meta.salt && meta.hash ? { salt: bytesOf(meta.salt), hash: bytesOf(meta.hash) } : null,
     host: meta.host,
+    voice: { call: meta.voiceCall !== '0', transcription: meta.voiceTranscription !== '0' },
   };
 };

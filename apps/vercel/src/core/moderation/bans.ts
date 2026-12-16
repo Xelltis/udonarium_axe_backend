@@ -64,11 +64,25 @@ export type Tighten = Record<LimitKind, TightenWeight> & { since: number | null 
 
 export const NO_TIGHTEN: Tighten = { upload: 1, read: 1, room: 1, auth: 1, since: null };
 
+/**
+ * What the operator lets the rooms use of the voice call: the call, and its transcription, which
+ * stops with the call. A room server that carries no call, or does not transcribe, has none of it
+ * whatever is allowed.
+ */
+export interface VoiceAllowance {
+  call: boolean;
+  transcription: boolean;
+}
+
+export const VOICE_ALLOWED: VoiceAllowance = { call: true, transcription: true };
+
 /** The bans, what is stopped and how tight the limits are, read together. */
 export interface ModerationState {
   bans: Ban[];
   pause: Pause;
   tighten: Tighten;
+  /** What the operator lets the rooms use of the voice call. */
+  voice: VoiceAllowance;
   /**
    * The assets the operator barred from the dashboard (their SHA-256). Each instance holds them with
    * the bans, so that a copy left in a data center's cache is not served either.
@@ -119,7 +133,8 @@ export class BanList {
     bans: Ban[],
     readonly pause: Pause = NO_PAUSE,
     readonly tighten: Tighten = NO_TIGHTEN,
-    blocked: string[] = []
+    blocked: string[] = [],
+    readonly voice: VoiceAllowance = VOICE_ALLOWED
   ) {
     this.blocked = new Set(blocked);
     for (const ban of bans) {
@@ -184,8 +199,8 @@ export const banCache = (load: () => Promise<ModerationState>, ttlMs = BAN_CACHE
   const read = async (): Promise<BanList> => {
     const number = ++begun;
     try {
-      const { bans, pause, tighten, blocked } = await load();
-      const list = new BanList(bans, pause, tighten, blocked);
+      const { bans, pause, tighten, blocked, voice } = await load();
+      const list = new BanList(bans, pause, tighten, blocked, voice);
       if (number > heldFrom) {
         held = list;
         heldFrom = number;

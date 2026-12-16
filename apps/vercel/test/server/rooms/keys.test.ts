@@ -26,8 +26,21 @@ describe('a room kept in Redis', () => {
 
     expect(locked?.password && verifyPassword('secret', locked.password)).toBe(true);
     expect(locked?.password && verifyPassword('wrong', locked.password)).toBe(false);
-    expect(open).toEqual({ roomKey: 'open', password: null, host: 'backend.example' });
+    expect(open).toEqual({
+      roomKey: 'open',
+      password: null,
+      host: 'backend.example',
+      voice: { call: true, transcription: true },
+    });
     expect(await connection.redis.hGet(roomKeysOf(key, 'locked').roles, 'user-gm')).toBe('gm');
+  });
+
+  it('keeps what the operator lets it use of the call as its owner last heard, everything until then', async () => {
+    const key = freshKey();
+    await createRoom(connection.redis, key, init('quiet'), 3600);
+    await connection.redis.hSet(roomKeysOf(key, 'quiet').meta, { voiceCall: '1', voiceTranscription: '0' });
+
+    expect((await readRoomMeta(connection.redis, key, 'quiet'))?.voice).toEqual({ call: true, transcription: false });
   });
 
   it('is gone once never made, being deleted, or past its retention', async () => {

@@ -75,12 +75,20 @@ group('describe', () => {
           attributes: { state: 1, owner: 'u-owner', location: { name: 'hand:u-pl' } },
         })
       )
-    ).toEqual({ parent: '', view: { kind: 'card', front: false, owner: 'u-owner', hand: 'u-pl' } });
+    ).toEqual({ parent: '', view: { kind: 'card', front: false, owner: 'u-owner', hand: 'u-pl', concealed: false } });
     expect(describe(context('card', 'c', {})).view).toEqual({
       kind: 'card',
       front: false,
       owner: '',
       hand: '',
+      concealed: false,
+    });
+    expect(describe(context('card', 'c', { attributes: { state: 0, location: { name: 'concealed' } } })).view).toEqual({
+      kind: 'card',
+      front: true,
+      owner: '',
+      hand: '',
+      concealed: true,
     });
     expect(
       describe(
@@ -146,7 +154,7 @@ group('describe', () => {
       npc: false,
       concealed: true,
     });
-    for (const alias of ['coin', 'card-stack']) {
+    for (const alias of ['coin', 'card-stack', 'range', 'table-ruler', 'effect-field']) {
       expect(describe(context(alias, 'x', concealed('u'))).view).toEqual({
         kind: 'thing',
         owner: 'u',
@@ -154,7 +162,7 @@ group('describe', () => {
       });
     }
     // What is kept in a stash is concealed by its parent, whatever its place says.
-    for (const alias of ['terrain', 'table-mask', 'floor-picture']) {
+    for (const alias of ['terrain', 'table-mask', 'floor-picture', 'light-source', 'white-board', 'table-ambience']) {
       expect(describe(context(alias, 'x', concealed(''))).view).toEqual({ kind: 'thing', owner: '', concealed: false });
     }
     expect(describe(context('text-note', 'n', concealed(''))).view).toMatchObject({ kind: 'note', concealed: true });
@@ -452,6 +460,19 @@ group('what the GM conceals', () => {
     expect(kinds('card1', lookup)).toEqual(['full', 'full', 'hidden', 'hidden']);
   });
 
+  it('conceals a card on the table whichever way it faces, showing it whole to the GM and the one peeking', () => {
+    const lookup = world(
+      context('card', 'peeked', { attributes: { state: 1, owner: 'u-owner', location: { name: 'concealed' } } }),
+      ...dataUnder('peeked', 'card', ['common/name']),
+      context('card', 'open', { attributes: { state: 0, location: { name: 'concealed' } } }),
+      ...dataUnder('open', 'card', ['common/name'])
+    );
+    expect(kinds('peeked', lookup)).toEqual(['full', 'full', 'shell', 'shell']);
+    expect(kinds('name_peeked', lookup)).toEqual(['full', 'full', 'hidden', 'hidden']);
+    expect(kinds('open', lookup)).toEqual(['full', 'shell', 'shell', 'shell']);
+    expect(kinds('name_open', lookup)).toEqual(['full', 'hidden', 'hidden', 'hidden']);
+  });
+
   it('conceals what is right under a stash, and shows the stash and its table to all', () => {
     const lookup = world(
       context('game-table', 'table', {}),
@@ -504,12 +525,17 @@ group('what the GM conceals', () => {
     ).toEqual([true, true, true, true, false, false, false]);
   });
 
-  it('makes a hint again only where it was made before protocol 8', () => {
+  it('makes a hint again only where it was made before the protocol that let its kind be concealed', () => {
     expect(outdated('character', null)).toBe(true);
     expect(outdated('board-stash', null)).toBe(true);
+    // The kinds protocol 10 lets the GM conceal.
+    for (const alias of ['range', 'table-ruler', 'effect-field', 'light-source', 'white-board', 'table-ambience']) {
+      expect(outdated(alias, null)).toBe(true);
+    }
     expect(outdated('game-table', null)).toBe(false);
     expect(outdated('text-note', { kind: 'note', mode: '', users: [], owner: '' } as never)).toBe(true);
     expect(outdated('text-note', describe(context('text-note', 'n', {})).view)).toBe(false);
+    expect(outdated('card', { kind: 'card', front: false, owner: '', hand: '' } as never)).toBe(true);
     expect(outdated('card', describe(context('card', 'c', {})).view)).toBe(false);
   });
 });

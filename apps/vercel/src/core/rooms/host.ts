@@ -1,5 +1,5 @@
-import type { AssetUploadPolicy, PeerRole } from '../../../contracts/protocol.js';
-import type { BanList } from '../moderation/bans.js';
+import type { AssetUploadPolicy, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
+import type { BanList, VoiceAllowance } from '../moderation/bans.js';
 import type { ObjectIndex } from './object-index.js';
 import type { PasswordHash } from './password.js';
 
@@ -77,6 +77,29 @@ export interface RoleBook {
   setWatching(userId: string, watching: boolean): void;
 }
 
+/** The voice call of a room server that carries one. */
+export interface VoiceRoom {
+  /** The room's transcription. Null where this room server cannot transcribe. */
+  transcription(): RoomTranscription | null;
+  /** The seat has become a guest: the tracks it pushed are closed. It goes on hearing the call. */
+  silence(peerId: string): void;
+  /**
+   * The seat has left (or was sent away), or the room was deleted: the tracks it pushed are closed, and
+   * its sessions stop hearing the call.
+   */
+  hangUp(peerId: string): void;
+}
+
+/** The transcription of a room, on a room server that can transcribe. */
+export interface RoomTranscription {
+  /** The transcription as it stands. */
+  state(): TranscriptionState;
+  /** Whether the room has used up its minutes of transcription for the day (UTC). */
+  spent(): boolean;
+  /** Keeps the transcription as changed. */
+  set(state: TranscriptionState): void;
+}
+
 /** The store for the room's objects. flush returns how many it wrote (used for the log). */
 export interface RoomStore extends ObjectIndex {
   flush(): number;
@@ -138,6 +161,18 @@ export interface RoomHost<C extends object> {
    */
   bans(): BanList | Promise<BanList>;
   record(event: RoomEvent, detail: string, value: number): void;
+  /**
+   * The voice call, or null when the room server carries none. It is the call whatever the operator
+   * allows: RoomEngine goes by voiceAllowance.
+   */
+  voice(): VoiceRoom | null;
+  /**
+   * What the operator lets the room use of the voice call, as the room last heard it (with a hello, or
+   * from the dashboard). Everything, in a room that has heard nothing.
+   */
+  voiceAllowance(): VoiceAllowance;
+  /** Keeps what the operator lets the room use of the voice call, as just heard. */
+  setVoiceAllowance(allowance: VoiceAllowance): void;
   /** Work that goes on until it is done, even after returning. */
   defer(work: Promise<unknown>): void;
 }

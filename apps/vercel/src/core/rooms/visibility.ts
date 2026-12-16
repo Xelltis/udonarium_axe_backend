@@ -41,16 +41,20 @@ export type View =
   /**
    * A card. Its face is seen when it is face up, by the one peeking, and by the keeper of the hand:
    * the seat whose user id the hand names, or for a character's hand (CHARACTER_HAND_MARK and the
-   * character's identifier) the character's owner.
+   * character's identifier) the character's owner. A card on the table can be concealed as well, and
+   * the one peeking counts as its owner then.
    */
-  | { kind: 'card'; front: boolean; owner: string; hand: string }
+  | { kind: 'card'; front: boolean; owner: string; hand: string; concealed: boolean }
   /** A note whose disclosure can be narrowed (disclosureMode). */
   | { kind: 'note'; mode: string; users: string[]; owner: string; concealed: boolean }
   /** A die with an owner. The owner is the one who sees its number. */
   | { kind: 'die'; owner: string; concealed: boolean }
   /** A character (a piece). Its owner keeps the cards in its hand. isNpc marks it as the GM's. */
   | { kind: 'piece'; owner: string; npc: boolean; concealed: boolean }
-  /** Something else the GM can conceal: a coin or a deck by its place, a block, a mask or a floor picture in a stash. */
+  /**
+   * Something else the GM can conceal: a coin, a deck, a range, a ruler or an effect field by its place,
+   * and a block, a mask, a floor picture, a light, a whiteboard or a sound of the table in a stash.
+   */
   | { kind: 'thing'; owner: string; concealed: boolean }
   /** A table's stash. What is right under it is concealed. */
   | { kind: 'stash' }
@@ -79,11 +83,27 @@ const SYSTEM_TAB = 'SystemTab';
 
 const HAND_PREFIX = 'hand:';
 
-/** The kinds the GM conceals by putting them in CONCEALED_PLACE. */
-const CONCEALED_BY_PLACE: ReadonlySet<string> = new Set(['coin', CARD_STACK_ALIAS]);
+/**
+ * The kinds the GM conceals by putting them in CONCEALED_PLACE, besides those with views of their own
+ * (a card, a character, a note and a die).
+ */
+const CONCEALED_BY_PLACE: ReadonlySet<string> = new Set([
+  'coin',
+  CARD_STACK_ALIAS,
+  'range',
+  'table-ruler',
+  'effect-field',
+]);
 
 /** The kinds the GM conceals by putting them in a table's stash. */
-const CONCEALED_BY_STASH: ReadonlySet<string> = new Set(['terrain', 'table-mask', 'floor-picture']);
+const CONCEALED_BY_STASH: ReadonlySet<string> = new Set([
+  'terrain',
+  'table-mask',
+  'floor-picture',
+  'light-source',
+  'white-board',
+  'table-ambience',
+]);
 
 /** The limit on how far up parents are followed. It stops even where the parents go round in a loop. */
 export const MAX_DEPTH = 64;
@@ -113,6 +133,7 @@ export const describe = (context: ObjectContext): ViewEntry => {
           front: attributes.state === 0,
           owner,
           hand: location.startsWith(HAND_PREFIX) ? location.slice(HAND_PREFIX.length) : '',
+          concealed,
         },
       };
     }
@@ -168,19 +189,22 @@ export const describe = (context: ObjectContext): ViewEntry => {
   }
 };
 
-/** The kinds whose view hint protocol 8 brought in (none was made before) or added concealed to. */
+/**
+ * The kinds whose view hint protocol 8 or 10 brought in (none was made before), and those whose hint
+ * either added concealed to (notes and dice in 8, cards in 10).
+ */
 const NEW_HINTS: ReadonlySet<string> = new Set([
   ...CONCEALED_BY_PLACE,
   ...CONCEALED_BY_STASH,
   CHARACTER_ALIAS,
   STASH_ALIAS,
 ]);
-const CONCEALED_HINTS: ReadonlySet<string> = new Set(['text-note', 'dice-symbol']);
+const CONCEALED_HINTS: ReadonlySet<string> = new Set(['text-note', 'dice-symbol', 'card']);
 
 /**
- * Whether a stored hint was made before protocol 8, so has to be made again from the contents: one
- * of the kinds that had none, or a note or die without concealed. Left as it is, something concealed
- * before then would reach everyone.
+ * Whether a stored hint was made before the protocol that brought in its kind's concealing, so has to
+ * be made again from the contents: one of the kinds that had none, or a note, die or card without
+ * concealed. Left as it is, something concealed before then would reach everyone.
  */
 export const outdated = (alias: string, view: View | null): boolean =>
   view === null ? NEW_HINTS.has(alias) : CONCEALED_HINTS.has(alias) && !('concealed' in view);

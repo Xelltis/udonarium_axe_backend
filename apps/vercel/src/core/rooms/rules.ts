@@ -12,6 +12,7 @@ import {
   PLAY_LIMIT_ATTRIBUTES,
   ROOM_PEER_ID_PATTERN,
   SERVER_ROLL_FIELD,
+  TRANSCRIPTION_FIELD,
   toBase62,
 } from '../../../contracts/protocol.js';
 import type { EventContext, ObjectContext } from '../../../contracts/protocol.js';
@@ -298,7 +299,8 @@ export const ROLLED_ATTRIBUTES = [
  * The attributes kept out of a roll result even when the one who asked sends them, and the values
  * put in their place (undefined drops the field). They are what shows besides the text (a stamp,
  * attached pictures, a reply or a quote), the marks of having been altered, the place in the order,
- * and marks that only come later. Axe gives a result only the default value of each.
+ * marks that only come later, and the mark of a line the transcription wrote. Axe gives a result
+ * only the default value of each.
  */
 export const ROLL_NEUTRAL_ATTRIBUTES: Readonly<Record<string, unknown>> = {
   stamp: '',
@@ -312,6 +314,7 @@ export const ROLL_NEUTRAL_ATTRIBUTES: Readonly<Record<string, unknown>> = {
   afterWhisperAt: undefined,
   afterWhisperTo: undefined,
   afterWhisperName: undefined,
+  [TRANSCRIPTION_FIELD]: undefined,
 };
 
 /**
@@ -327,6 +330,25 @@ export const neutralRollAttributes = (attributes: Record<string, unknown>): Reco
       return neutral === undefined ? [] : [[field, neutral]];
     })
   );
+
+/**
+ * A chat line with the transcription mark (TRANSCRIPTION_FIELD) as it stands in the stored line:
+ * taken off a line the server did not write from the voice call, and kept as it was on one it did.
+ * The same context when nothing changes.
+ */
+export const keepTranscriptionMark = (context: ObjectContext, stored: ObjectContext | null): ObjectContext => {
+  const attributes = attributesOf(context);
+  const mark = stored === null ? undefined : attributesOf(stored)[TRANSCRIPTION_FIELD];
+  if (attributes[TRANSCRIPTION_FIELD] === mark) return context;
+  const rest = Object.fromEntries(Object.entries(attributes).filter(([field]) => field !== TRANSCRIPTION_FIELD));
+  return {
+    ...context,
+    syncData: {
+      ...context.syncData,
+      attributes: mark === undefined ? rest : { ...rest, [TRANSCRIPTION_FIELD]: mark },
+    },
+  };
+};
 
 /**
  * A message's place in the order. These are SyncVars of the ObjectNode itself, so they sit right

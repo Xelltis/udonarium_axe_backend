@@ -2,6 +2,8 @@ import type { WebSocket } from 'ws';
 
 import { ASSET_OWNER_ALIAS, ASSET_OWNER_PREFIX } from '../../contracts/protocol.js';
 import type { PeerRole, RoomSummary } from '../../contracts/protocol.js';
+import type { VoiceConfig } from '../core/config/voice.js';
+import type { WorkersAiTranscription } from '../config/server.js';
 import type { AssetBackend, LimitKind, ServerBackend } from '../core/http/backend.js';
 import { failure } from '../core/http/errors.js';
 import { noModeration } from '../core/moderation/activity.js';
@@ -10,6 +12,9 @@ import type { Moderation } from '../core/moderation/activity.js';
 import { UPLOADER_ROLES, seatedAs } from '../core/rooms/host.js';
 import type { Seat } from '../core/rooms/host.js';
 import { refusalFrame } from '../core/rooms/refusal.js';
+import { answerVoice, refusal } from '../core/voice/proxy.js';
+import { sfuOf } from '../core/voice/sfu.js';
+import { WHISPER, admitSpeech, speechFailed, speechHeard, whisperInput } from '../core/voice/speech.js';
 import { redisAccount } from './accounts.js';
 import { clientIpOf } from './limits.js';
 import type { RedisLobby } from './lobby.js';
@@ -20,6 +25,7 @@ import type { Relay } from './rooms/relay.js';
 import type { RoomRuntime } from './rooms/runtime.js';
 import { readStoredObject } from './rooms/store.js';
 import type { RoomSweeper } from './rooms/sweep.js';
+import { redisSpeechBook, redisVoiceBook } from './rooms/voice.js';
 
 /**
  * The requests that switch over to a WebSocket. The Node server puts one here before it hands the
@@ -46,6 +52,10 @@ export interface ServerDeps {
   moderation: Moderation;
   upgrades: Upgrades;
   retentionSeconds: number;
+  /** The Realtime SFU app the voice call goes through. Null when the room server carries no call. */
+  voice: VoiceConfig | null;
+  /** The transcription of the call. Null when the room server does not transcribe. */
+  transcription: WorkersAiTranscription | null;
 }
 
 /** The Vercel room server. Rooms, the room list and accounts are kept in Redis, and rooms' assets in Blob. */
@@ -65,6 +75,10 @@ export const vercelBackend = (deps: ServerDeps): ServerBackend => {
     );
     return rooms.filter((_, index) => Number(wipeAt[index]) > now);
   };
+
+  /** What a room keeps for the clips of its transcription, for one clip. */
+  const speechBook = (roomKey: string) =>
+    redisSpeechBook(redis, roomKeysOf(key, roomKey), (control) => runtime.tellSpeech(roomKey, control));
 
   /**
    * Whether that account is seated in the room with one of the roles, read from the copy of the
@@ -156,6 +170,40 @@ export const vercelBackend = (deps: ServerDeps): ServerBackend => {
         return (await redis.hVals(roomKeysOf(key, roomKey).seats)).map((value) => JSON.parse(value) as Seat);
       },
       expel: (roomKey, ban) => runtime.expel(roomKey, ban),
+      allowVoice: (roomKey, voice) => runtime.allowVoice(roomKey, voice),
+      /**
+       * Answers a voice route on whichever instance the request came to: the seats are read from the
+       * copy the owner writes, and the sessions and tracks are kept in Redis.
+       */
+      voice: async (roomKey, call) => {
+        if (!deps.voice) return refusal('voice-unavailable');
+        const meta = await readRoomMeta(redis, key, roomKey);
+        if (!meta) return refusal('room-not-found');
+        // What the operator allows, as the room's owner last heard it (it writes it with the room's meta).
+        if (!meta.voice.call) return refusal('voice-unavailable');
+        return answerVoice(call, redisVoiceBook(redis, roomKeysOf(key, roomKey)), sfuOf(deps.voice), roomKey);
+      },
+      /**
+       * The clips of speech, on whichever instance they came to: the count is kept in Redis, and what is
+       * to be written in the room goes to its owner.
+       */
+      admitSpeech: async (roomKey, clip, minutesPerDay) => {
+        if (!(await readRoomMeta(redis, key, roomKey))) return { refused: 'room-not-found' };
+        return admitSpeech(speechBook(roomKey), clip, minutesPerDay);
+      },
+      speechHeard: (roomKey, heard) => speechHeard(speechBook(roomKey), heard),
+      speechFailed: (roomKey) => speechFailed(speechBook(roomKey)),
+    },
+    /** Whisper on Workers AI, through Cloudflare's REST API, which answers with the model's answer in result. */
+    hear: async (wav, language) => {
+      const { accountId, apiToken, apiUrl } = deps.transcription as WorkersAiTranscription;
+      const response = await fetch(`${apiUrl}/accounts/${encodeURIComponent(accountId)}/ai/run/${WHISPER}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(whisperInput(wav, language)),
+      });
+      if (!response.ok) throw new Error(`Workers AI answered ${response.status}`);
+      return ((await response.json()) as { result?: unknown }).result;
     },
     account: (accountKey) => redisAccount(redis, key, accountKey),
     assets: deps.assets,
@@ -178,11 +226,17 @@ export const storelessBackend = (upgrades: Upgrades): ServerBackend => {
     lobby: { list: async () => [], find: async () => null, all: none, occupied: none },
     rooms: {
       create: none,
+      admitSpeech: none,
+      speechHeard: none,
+      speechFailed: none,
       remove: async () => 'not-found',
       canUpload: async () => 'room-not-found',
       canDiscard: async () => 'room-not-found',
       seats: none,
       expel: none,
+      allowVoice: none,
+      // Without Redis there is no login, so the voice routes answer before they get here.
+      voice: none,
       connect: async (request) => {
         const accept = upgrades.get(request);
         if (!accept) return failure(426, 'upgrade-required');
@@ -193,6 +247,7 @@ export const storelessBackend = (upgrades: Upgrades): ServerBackend => {
         return new Response(null);
       },
     },
+    hear: none,
     account: none,
     assets: {
       blocked: none,

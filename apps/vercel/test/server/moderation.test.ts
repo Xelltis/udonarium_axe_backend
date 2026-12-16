@@ -279,6 +279,22 @@ describe('a Redis store for the operator', () => {
     expect((await store.state()).pause).toEqual({ rooms: false, uploads: false, logins: false, since: null });
   });
 
+  it('keeps what the rooms may use of the call in the same hash, apart from what is stopped', async () => {
+    const store = redisModeration(connection.redis, freshKey());
+
+    expect((await store.state()).voice).toEqual({ call: true, transcription: true });
+    await store.setVoice({ call: true, transcription: false });
+    await store.setPause({ rooms: true, uploads: false, logins: false, since: 7 });
+    await store.setPause({ rooms: false, uploads: false, logins: false, since: null });
+    expect((await store.state()).voice).toEqual({ call: true, transcription: false });
+    await store.setVoice({ call: false, transcription: true });
+
+    expect(await store.state()).toMatchObject({
+      pause: { rooms: false, uploads: false, logins: false, since: null },
+      voice: { call: false, transcription: true },
+    });
+  });
+
   it('keeps the operators’ passkeys oldest first, the generation of their sessions, and challenges taken', async () => {
     const store = redisModeration(connection.redis, freshKey());
     const passkeyOf = (id: string, discordId: string, createdAt: number): Passkey => ({

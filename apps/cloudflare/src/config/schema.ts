@@ -1,4 +1,4 @@
-import { integer, minValue, number, object, pipe, string, transform } from 'valibot';
+import { check, integer, minValue, number, object, optional, pipe, string, transform } from 'valibot';
 
 import {
   adminContactValid,
@@ -9,6 +9,8 @@ import {
 } from '../core/config/admin';
 import { loginComplete, loginEntries, sessionSecretLongEnough } from '../core/config/login';
 import { roomStorageEntries, roomStorageValid } from '../core/config/rooms';
+import { transcriptionEntries, transcriptionMinutesValid } from '../core/config/transcription';
+import { voiceApiUrlValid, voiceEntries, voicePairsComplete } from '../core/config/voice';
 
 export const envSchema = pipe(
   object({
@@ -17,6 +19,9 @@ export const envSchema = pipe(
     ...loginEntries,
     ...adminEntries,
     ...roomStorageEntries,
+    ...voiceEntries,
+    ...transcriptionEntries,
+    TRANSCRIPTION_MODEL_URL: optional(string()),
   }),
   loginComplete(),
   sessionSecretLongEnough(),
@@ -24,5 +29,16 @@ export const envSchema = pipe(
   adminWebhookValid(),
   adminStorageAlertValid(),
   roomStorageValid(),
-  adminContactValid()
+  adminContactValid(),
+  voicePairsComplete(),
+  voiceApiUrlValid(),
+  transcriptionMinutesValid(),
+  check((env) => {
+    if (!env.TRANSCRIPTION_MODEL_URL) return true;
+    try {
+      return ['http:', 'https:'].includes(new URL(env.TRANSCRIPTION_MODEL_URL).protocol);
+    } catch {
+      return false;
+    }
+  }, 'TRANSCRIPTION_MODEL_URL must be an http:// or https:// URL')
 );

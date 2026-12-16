@@ -5,19 +5,24 @@
 
 ## 共通の項目
 
-| 名前                          | 必須 | 既定値 | 内容                                                                                                  |
-| ----------------------------- | ---- | ------ | ----------------------------------------------------------------------------------------------------- |
-| `ACCESS_CONTROL_ALLOW_ORIGIN` | ○    | —      | 受けるAxeのOrigin。カンマ区切りで複数書ける                                                           |
-| `DISCORD_CLIENT_ID`           | ※    | —      | ログインに使うDiscordのアプリのClient ID（→ [Discordのアプリを作る](/server/discord)）                |
-| `DISCORD_CLIENT_SECRET`       | ※    | —      | 同じアプリのClient Secret                                                                             |
-| `SESSION_SECRET`              | ※    | —      | アクセストークン、招待、部屋のアセットのトークンに署名する鍵。32文字以上の乱数                        |
-| `ROOM_RETENTION_HOURS`        |      | `24`   | 最後の1人が抜けてから部屋を消すまでの時間（1以上の整数）                                              |
-| `ADMIN_CONTACT_URL`           |      | —      | BANや緊急停止で断った人に見せる問い合わせ先（`https://`のページか`mailto:`）                          |
-| `ROOM_STORAGE_LIMIT_MB`       |      | —      | 1つの部屋に置ける画像と音声の合計（MB）。入れなければ、合計の上限は無い                               |
-| `ADMIN_DISCORD_IDS`           |      | —      | 管理画面（`/admin`）に入れる運営する人のDiscordのユーザーID。カンマ区切り。入れなければ管理画面は無い |
-| `ADMIN_PASSKEY_RESET`         |      | —      | パスキーをすべて失くした運営する人のDiscordのユーザーID。入れたあいだだけ、新しいパスキーを登録できる |
-| `ADMIN_WEBHOOK_URL`           |      | —      | 運営する人への知らせを送るDiscordのWebhookのURL。入れなければ知らせは送らない                         |
-| `ADMIN_STORAGE_ALERT_GB`      |      | —      | 画像と音声の置き場所がこの量（GB）を超えたら知らせる。入れなければ置き場所を数えない                  |
+| 名前                            | 必須 | 既定値 | 内容                                                                                                                |
+| ------------------------------- | ---- | ------ | ------------------------------------------------------------------------------------------------------------------- |
+| `ACCESS_CONTROL_ALLOW_ORIGIN`   | ○    | —      | 受けるAxeのOrigin。カンマ区切りで複数書ける                                                                         |
+| `DISCORD_CLIENT_ID`             | ※    | —      | ログインに使うDiscordのアプリのClient ID（→ [Discordのアプリを作る](/server/discord)）                              |
+| `DISCORD_CLIENT_SECRET`         | ※    | —      | 同じアプリのClient Secret                                                                                           |
+| `SESSION_SECRET`                | ※    | —      | アクセストークン、招待、部屋のアセットのトークンに署名する鍵。32文字以上の乱数                                      |
+| `ROOM_RETENTION_HOURS`          |      | `24`   | 最後の1人が抜けてから部屋を消すまでの時間（1以上の整数）                                                            |
+| `ADMIN_CONTACT_URL`             |      | —      | BANや緊急停止で断った人に見せる問い合わせ先（`https://`のページか`mailto:`）                                        |
+| `ROOM_STORAGE_LIMIT_MB`         |      | —      | 1つの部屋に置ける画像と音声の合計（MB）。入れなければ、合計の上限は無い                                             |
+| `ADMIN_DISCORD_IDS`             |      | —      | 管理画面（`/admin`）に入れる運営する人のDiscordのユーザーID。カンマ区切り。入れなければ管理画面は無い               |
+| `ADMIN_PASSKEY_RESET`           |      | —      | パスキーをすべて失くした運営する人のDiscordのユーザーID。入れたあいだだけ、新しいパスキーを登録できる               |
+| `ADMIN_WEBHOOK_URL`             |      | —      | 運営する人への知らせを送るDiscordのWebhookのURL。入れなければ知らせは送らない                                       |
+| `ADMIN_STORAGE_ALERT_GB`        |      | —      | 画像と音声の置き場所がこの量（GB）を超えたら知らせる。入れなければ置き場所を数えない                                |
+| `REALTIME_SFU_APP_ID`           |      | —      | 通話（試験中）に使うCloudflare RealtimeのSFUのアプリのApp ID。入れなければ通話は無い（→ [通話](#通話)）             |
+| `REALTIME_SFU_APP_SECRET`       |      | —      | 同じアプリのApp Secret                                                                                              |
+| `REALTIME_TURN_KEY_ID`          |      | —      | 通話の声を中継するTURNのキーのID。入れなければSTUNだけで通話する                                                    |
+| `REALTIME_TURN_KEY_API_TOKEN`   |      | —      | 同じキーのAPIトークン                                                                                               |
+| `TRANSCRIPTION_MINUTES_PER_DAY` |      | —      | 文字起こし（試験中）で、1つの部屋が1日に文字にできる分。入れなければ文字起こしは無い（→ [文字起こし](#文字起こし)） |
 
 ### `ACCESS_CONTROL_ALLOW_ORIGIN`
 
@@ -97,16 +102,73 @@ GB（10億バイト）で書き、`0.5`のように小数も書けます。
 部屋から最後の1人が抜けて、この時間が過ぎると、部屋とその画像と音声を消します（→ [部屋が消えるとき](/server/#部屋が消えるとき)）。
 Cloudflare版の既定値の`24`は、`wrangler.jsonc`の`vars`に書いてあります。この行を消すと、`/v1/`の下がすべて`500 config-invalid`になるので、変えるときも消さずに値だけを書き換えます。
 
+### 通話
+
+部屋の中で声で話せるようにする設定です。
+試験中の機能で、`AXE_EXPERIMENTAL_VOICE`を付けてビルドしたAxe（v1.89.0から）でだけ使えます（→ [通話と文字起こし](/server/#通話と文字起こし)）。
+声はCloudflare RealtimeのSFUを通るので、Vercel版でも、SFUのアプリはCloudflareのアカウントに作ります。
+
+`REALTIME_SFU_APP_ID`と`REALTIME_SFU_APP_SECRET`は、そろえて入れるか、どちらも入れないかのどちらかにします。
+入れなければ、通話はありません。
+片方だけだと、設定の誤りとして、部屋のサーバーのすべてのリクエストに`500 config-invalid`を返します。
+通話にはログインの3つも要ります。
+入れたあとも、管理画面で通話と文字起こしを止められます（→ [通話と文字起こしを止める](/operate/admin#通話と文字起こしを止める)）。
+Axeのビルドから確かめるまでの手順は、[通話を使えるようにする](/server/voice)にあります。
+
+1. Cloudflareのダッシュボードでアカウントを選び、**Realtime**の**Serverless SFU**を開いて、アプリを作ります。
+2. 作ったアプリの**App ID**と**App Secret**を控えます。
+3. App IDを`REALTIME_SFU_APP_ID`に、App Secretを`REALTIME_SFU_APP_SECRET`に入れ、デプロイし直します。Cloudflare版では[値の置き場所](#値の置き場所)のとおりWorkerのシークレットに、Vercel版では[値を変える](#値を変える)のとおり種類を**Secret**にして入れます。
+
+TURNは、参加者の回線からSFUへ声が直接届かないときに、声を中継します。
+入れなくても、通話はSTUNで動きます。
+使うときは、CloudflareのダッシュボードのRealtimeでTURNのキーを作り、キーのIDを`REALTIME_TURN_KEY_ID`に、APIトークンを`REALTIME_TURN_KEY_API_TOKEN`に入れます。
+2つは、そろえて入れます。
+APIトークンはキーを作ったときにしか見られないので、そのときに控えます。
+
+確かめるときは、公開したAxeと部屋のサーバーで、2つのブラウザから同じ部屋に入ります。
+GMとPLのどちらも声を上げて、互いに聞こえれば、通話は動いています。
+費用は[費用と上限](/operate/costs#通話と文字起こし)にあります。
+
+### 文字起こし
+
+GMが入れているあいだ、部屋のサーバーが通話の声を文字にして、GMの選んだタブに発言として書きます（→ [通話と文字起こし](/server/#通話と文字起こし)）。
+試験中の機能です。
+[通話](#通話)の2つを入れたうえで、`TRANSCRIPTION_MINUTES_PER_DAY`に1以上の整数を入れたときだけ使えます。Vercel版では、Workers AIの2つも要ります。
+入れないか`0`なら、文字起こしはありません。
+
+`TRANSCRIPTION_MINUTES_PER_DAY`は、1つの部屋で1日（UTC）に文字にする声の長さを、分で書きます（例：`240`）。
+GMとPLのAxeは、話の切れ目で区切った声を部屋のサーバーに送ります。部屋のサーバーは送られてきた声（話していたところと、その前後の短い無音）の長さを数え、使い切ると、その部屋の文字起こしはその日のうちは止まります。
+整数でないと、設定の誤りとして、部屋のサーバーのすべてのリクエストに`500 config-invalid`を返します。
+
+声を文字にするのは、Workers AIのWhisper（`@cf/openai/whisper-large-v3-turbo`）です。
+Cloudflare版は`wrangler.jsonc`の`AI`のバインディングで使うので、ほかに設定は要りません。
+Vercel版はCloudflareのアカウントのWorkers AIをAPIで使います。SFUのアプリを作ったのと同じアカウントでかまいません。
+
+1. Cloudflareのダッシュボードでアカウントを選び、**Workers AI**のページを開きます。
+2. **Use REST API**を選び、**Create a Workers AI API Token**を押します。入っている内容を確かめて、**Create API Token**を押します。
+3. **Copy API Token**を押して、APIトークンを控えます。APIトークンは作ったときにしか見られません。
+4. 同じ画面の**Get Account ID**にある**Account ID**を控えます。
+5. Account IDを`WORKERS_AI_ACCOUNT_ID`に、APIトークンを`WORKERS_AI_API_TOKEN`に、[値を変える](#値を変える)のとおり種類を**Secret**にして入れ、デプロイし直します。
+
+2つは、そろえて入れます。片方だけだと、設定の誤りとして、部屋のサーバーのすべてのリクエストに`500 config-invalid`を返します。
+APIトークンを自分で作るときは、権限に`Workers AI - Read`と`Workers AI - Edit`を付けます。
+
+- Workers AIの1日の無料の分は、アカウントのすべての部屋で分け合います。無料のプランで使い切ると、文字にするのに3回続けて失敗して、文字起こしが止まります。目安は[費用と上限](/operate/costs#通話と文字起こし)にあります。
+- 手元で試すときも、送った声はWorkers AIで数えられます。Cloudflare版の`npm run dev`はWorkers AIにつながないので、[手元で動かす](#手元で動かす)のとおり`npx wrangler dev`で起こします。
+
+確かめるときは、公開したAxeと部屋のサーバーで、通話を確かめたあと、GMがタブを選んで文字起こしを入れます。
+話して少し黙ると、数秒でそのタブに、話した人の名前で発言が書かれます。
+
 ## Cloudflare版
 
 ### 値の置き場所
 
 Cloudflare版の設定は、2つの場所に分かれています。
 
-| 設定                                                                                                                                                                                                    | 置き場所                 | 変えかた                                         |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------ |
-| `ACCESS_CONTROL_ALLOW_ORIGIN`、`ROOM_RETENTION_HOURS`                                                                                                                                                   | `wrangler.jsonc`の`vars` | 複製したリポジトリの`wrangler.jsonc`を書き換える |
-| `DISCORD_CLIENT_ID`、`DISCORD_CLIENT_SECRET`、`SESSION_SECRET`、`ADMIN_DISCORD_IDS`、`ADMIN_PASSKEY_RESET`、`ADMIN_WEBHOOK_URL`、`ADMIN_STORAGE_ALERT_GB`、`ROOM_STORAGE_LIMIT_MB`、`ADMIN_CONTACT_URL` | Workerのシークレット     | Cloudflareのダッシュボードで書き換える           |
+| 設定                                                                                                                                                                                                                                                                                                                                              | 置き場所                 | 変えかた                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------ |
+| `ACCESS_CONTROL_ALLOW_ORIGIN`、`ROOM_RETENTION_HOURS`                                                                                                                                                                                                                                                                                             | `wrangler.jsonc`の`vars` | 複製したリポジトリの`wrangler.jsonc`を書き換える |
+| `DISCORD_CLIENT_ID`、`DISCORD_CLIENT_SECRET`、`SESSION_SECRET`、`ADMIN_DISCORD_IDS`、`ADMIN_PASSKEY_RESET`、`ADMIN_WEBHOOK_URL`、`ADMIN_STORAGE_ALERT_GB`、`ROOM_STORAGE_LIMIT_MB`、`ADMIN_CONTACT_URL`、`REALTIME_SFU_APP_ID`、`REALTIME_SFU_APP_SECRET`、`REALTIME_TURN_KEY_ID`、`REALTIME_TURN_KEY_API_TOKEN`、`TRANSCRIPTION_MINUTES_PER_DAY` | Workerのシークレット     | Cloudflareのダッシュボードで書き換える           |
 
 `wrangler.jsonc`に書いた値は、デプロイのたびにWorkerの設定を上書きします。
 Deployボタンで置いたときは、複製したリポジトリに変更が入るたびにデプロイし直すので、`ACCESS_CONTROL_ALLOW_ORIGIN`は`wrangler.jsonc`の側で書き換えます（→ [Cloudflareに置く](/server/cloudflare#_10-originの設定を確かめる)）。
@@ -140,6 +202,7 @@ Workerが使うCloudflareの資源です。
 | `ROOM_LIMITER`   | レート制限       | 部屋を作る・削除する・部屋に入るのを、送信元ごとに合わせて1分30回まで                                                                                                  |
 | `AUTH_LIMITER`   | レート制限       | Discordから戻るのと、トークンの発行・更新、ログアウトを、送信元ごとに合わせて1分60回まで                                                                               |
 | `METRICS`        | Analytics Engine | 部屋で起きたことを書くデータセット`udonarium_axe_rooms`（→ [部屋の記録](/operate/#部屋の記録)）                                                                        |
+| `AI`             | Workers AI       | 文字起こしで声を文字にする（→ [文字起こし](#文字起こし)）                                                                                                              |
 
 - Durable Objectsは、SQLiteに状態を置く種類です。クラスの名前を変えたり消したりするときは、`migrations`に新しい`tag`を足します（今ある`tag`は書き換えません）。
 - 部屋のフレームのgzip、パスワードのハッシュ、トークンの署名に`node:zlib`と`node:crypto`を使うので、`compatibility_flags`に`nodejs_compat`を入れています。
@@ -173,6 +236,10 @@ npm run dev                      # http://localhost:8787
 ```
 
 管理画面も試すときは、`.dev.vars`の`ADMIN_DISCORD_IDS`の行の頭の`#`を外して自分のDiscordのユーザーIDを書き、DiscordのアプリのRedirectsに`http://localhost:8787/admin/login/callback`を足してから、`http://localhost:8787/admin`を開きます（→ [管理画面とBAN](/operate/admin)）。
+通話を試すときは、`.dev.vars`の`REALTIME_SFU_APP_ID`と`REALTIME_SFU_APP_SECRET`の行の頭の`#`を外して、SFUのアプリの値を書きます（→ [通話](#通話)）。
+`npm run dev`は、Cloudflareにつながずに手元だけで動かします（`--local`）。
+文字起こしも試すときは、`TRANSCRIPTION_MINUTES_PER_DAY`の行の頭の`#`も外して分を書き（例：`2`）、`npm run dev`の代わりに`npx wrangler dev`で起こします（→ [文字起こし](#文字起こし)）。
+Workers AIのバインディングだけが、`npx wrangler login`でログインしたアカウントにつながります。部屋と画像と音声は手元に置いたままです。
 `.dev.vars`は、Gitに入らないようにしてあります。
 
 ## Vercel版
@@ -182,15 +249,17 @@ npm run dev                      # http://localhost:8787
 共通の項目に加えて、次のものを読みます。
 Vercelのプロジェクトの**Environment Variables**で足したり変えたりします。
 
-| 名前                    | 必須 | 既定値 | 内容                                                                                               |
-| ----------------------- | :--: | ------ | -------------------------------------------------------------------------------------------------- |
-| `REDIS_URL`             |  ○   | —      | 部屋・一覧・アカウントを置くRedis。無ければ`KV_URL`を読む（Vercel MarketplaceのRedisが入れる名前） |
-| `BLOB_STORE_ID`         |  ※   | —      | 部屋の画像と音声を置くVercel Blobのストア（private）のID。Vercelの上では、これで読み書きする       |
-| `BLOB_READ_WRITE_TOKEN` |  ※   | —      | 同じストアの鍵。Vercelの外で動かすときは、こちらを入れる                                           |
-| `ROOM_SOCKET_SECONDS`   |      | `280`  | 部屋のWebSocketを、部屋のサーバーから閉じてつなぎ直してもらうまでの秒数（60以上）                  |
-| `REDIS_KEY_PREFIX`      |      | `axe:` | Redisのキーの頭。1つのRedisを、別のデプロイと分けて使うときに替える                                |
+| 名前                    | 必須 | 既定値 | 内容                                                                                                                      |
+| ----------------------- | :--: | ------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `REDIS_URL`             |  ○   | —      | 部屋・一覧・アカウントを置くRedis。無ければ`KV_URL`を読む（Vercel MarketplaceのRedisが入れる名前）                        |
+| `BLOB_STORE_ID`         |  ※   | —      | 部屋の画像と音声を置くVercel Blobのストア（private）のID。Vercelの上では、これで読み書きする                              |
+| `BLOB_READ_WRITE_TOKEN` |  ※   | —      | 同じストアの鍵。Vercelの外で動かすときは、こちらを入れる                                                                  |
+| `ROOM_SOCKET_SECONDS`   |      | `280`  | 部屋のWebSocketを、部屋のサーバーから閉じてつなぎ直してもらうまでの秒数（60以上）                                         |
+| `REDIS_KEY_PREFIX`      |      | `axe:` | Redisのキーの頭。1つのRedisを、別のデプロイと分けて使うときに替える                                                       |
 | `CRON_SECRET`           |      | —      | 掃除（`/internal/sweep`）を呼べる鍵。入れると、Vercel Cronのほかからは呼べなくなる。入れないときは、掃除は12時間に1回まで |
-| `BLOB_LOCAL_DIR`        |      | —      | 手元で試すときに、画像と音声をこのディレクトリに置く。Vercelの上では使えない                       |
+| `BLOB_LOCAL_DIR`        |      | —      | 手元で試すときに、画像と音声をこのディレクトリに置く。Vercelの上では使えない                                              |
+| `WORKERS_AI_ACCOUNT_ID` |      | —      | 文字起こしでWorkers AIを使うCloudflareのアカウントのID（→ [文字起こし](#文字起こし)）                                     |
+| `WORKERS_AI_API_TOKEN`  |      | —      | 同じアカウントのWorkers AIを使えるAPIトークン                                                                             |
 
 - ※のBlobの2つは、どちらかがあれば足ります。ストアをプロジェクトにつなぐと、Vercelが`BLOB_STORE_ID`を入れます。
 - ログインの3つを入れたら、RedisとBlobのストアも要ります。どれかが無い、または形が違うと、部屋のサーバーのすべてのリクエストに`500 config-invalid`を返し、足りない設定の名前をFunctionのログに出します。
@@ -262,6 +331,8 @@ BLOB_LOCAL_DIR=.blob
 ```
 
 `ADMIN_DISCORD_IDS`を書き、DiscordのアプリのRedirectsに`http://localhost:3000/admin/login/callback`を足せば、`http://localhost:3000/admin`で管理画面を開けます。
+通話を試すときは、`REALTIME_SFU_APP_ID`と`REALTIME_SFU_APP_SECRET`も書きます（→ [通話](#通話)）。
+文字起こしも試すときは、`TRANSCRIPTION_MINUTES_PER_DAY`とWorkers AIの2つも書きます（→ [文字起こし](#文字起こし)）。手元でも、送った声はWorkers AIで数えられます。
 
 `BLOB_LOCAL_DIR`に置くときは、1回の`PUT`で種類ごとの上限まで置けます（Blobへ直接上げる流れは使いません）。
 `.env`と`.env.local`は、Gitに入らないようにしてあります。

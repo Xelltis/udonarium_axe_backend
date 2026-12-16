@@ -1376,6 +1376,15 @@ const SCRIPT = `
       facts.action = ADMIN_ACTIONS.pause;
       facts.targetKind = '止めたもの';
       facts.target = String(words[1] || '').split(',').map(function (kind) { return PAUSE_LABELS[kind] || kind; }).join('・');
+    } else if (words[0] === 'voice') {
+      var allowed = {};
+      String(words[1] || '').split(',').forEach(function (pair) {
+        var parts = pair.split('=');
+        allowed[parts[0]] = parts[1] === 'on';
+      });
+      facts.action = '通話と文字起こしの設定を変えた';
+      facts.targetKind = '使えるもの';
+      facts.target = allowed.call ? (allowed.transcription ? '通話・文字起こし' : '通話') : 'なし';
     } else {
       facts.action = ADMIN_ACTIONS[words.join(' ')] || words.join(' ');
     }
@@ -2094,9 +2103,60 @@ const SCRIPT = `
     }).catch(function (err) { setStatus(messageOf(err), 'error'); });
   }
 
+  // ---- The voice call ----
+
+  /** What the operator lets the rooms use of the call, and what this room server carries of it. */
+  var voiceState = null;
+
+  function renderVoice() {
+    var allowed = voiceState.voice;
+    var carries = voiceState.carries;
+    $('voice-call').checked = allowed.call;
+    $('voice-transcription').checked = allowed.transcription;
+    $('voice-call').disabled = !carries.call;
+    $('voice-apply').disabled = !carries.call;
+    followVoiceCall();
+    var had = [];
+    if (carries.call && allowed.call) had.push('通話');
+    if (carries.transcription && allowed.call && allowed.transcription) had.push('文字起こし');
+    $('voice-state').textContent = !carries.call
+      ? 'この部屋のサーバーには通話の設定がありません（REALTIME_SFU_APP_IDとREALTIME_SFU_APP_SECRET）。'
+      : (had.length ? 'いま部屋で使えるもの：' + had.join('・') + '。' : 'いまは部屋で通話を使えません。') +
+        (carries.transcription ? '' : '文字起こしは、設定が無いので使えません。');
+  }
+
+  /** The transcription goes with the call: it can be chosen only while the call is checked. */
+  function followVoiceCall() {
+    if (!voiceState) return;
+    $('voice-transcription').disabled = !voiceState.carries.transcription || !$('voice-call').checked;
+  }
+
+  function loadVoice() {
+    api('GET', 'voice').then(function (res) {
+      voiceState = res;
+      renderVoice();
+    }).catch(function (err) { setStatus(messageOf(err), 'error'); });
+  }
+
+  function applyVoice() {
+    var body = { call: $('voice-call').checked, transcription: $('voice-transcription').checked };
+    var before = voiceState.voice;
+    var stopsCall = before.call && !body.call;
+    var stopsTranscription = !stopsCall && voiceState.carries.transcription && before.call && body.call &&
+      before.transcription && !body.transcription;
+    if (stopsCall && !confirm('通話を止めますか。いま通話している部屋でも、その場で切れます。文字起こしも止まります。')) return;
+    if (stopsTranscription && !confirm('文字起こしを止めますか。いま文字起こしをしている部屋でも、その場で止まります。')) return;
+    api('PUT', 'voice', body).then(function (res) {
+      voiceState = res;
+      renderVoice();
+      setStatus('通話と文字起こしの設定を変えました。人のいる部屋には、もう届いています。', 'ok');
+    }).catch(function (err) { setStatus(messageOf(err), 'error'); });
+  }
+
   // ---- Settings ----
 
   function renderSettings() {
+    loadVoice();
     var body = $('settings-body');
     api('GET', 'settings').then(function (settings) {
       var row = function (name, keys, value) {
@@ -2252,6 +2312,8 @@ const SCRIPT = `
   $('tighten-go').addEventListener('click', function () { show('security'); });
   $('pause-resume').addEventListener('click', function () { applyPause(true); });
   $('pause-go').addEventListener('click', function () { show('security'); });
+  $('voice-call').addEventListener('change', followVoiceCall);
+  $('voice-apply').addEventListener('click', applyVoice);
   $('uploads-search').addEventListener('input', renderUploads);
   $('uploads-kind').addEventListener('change', renderUploads);
   $('uploads-order').addEventListener('change', renderUploads);
@@ -2673,6 +2735,18 @@ const BODY = `
         </section>
       </div>
       <div id="tab-settings" role="tabpanel" hidden>
+        <section class="card">
+          <h2>通話と文字起こし</h2>
+          <p class="hint">部屋で通話と文字起こしを使えるようにするかを決めます。止めると、いま通話している部屋でもその場で切れ、Axeの画面から通話が消えます。通話を止めると、文字起こしも止まります。</p>
+          <div class="pause-kinds">
+            <label><input type="checkbox" id="voice-call" disabled>通話</label>
+            <label><input type="checkbox" id="voice-transcription" disabled>文字起こし</label>
+          </div>
+          <p id="voice-state"></p>
+          <div class="toolbar">
+            <button type="button" class="primary" id="voice-apply" disabled>チェックしたものを使えるようにする</button>
+          </div>
+        </section>
         <section class="card">
           <h2>いまの設定</h2>
           <p class="hint">秘密の値は出しません。変えるときは、部屋のサーバーを置いた先（CloudflareかVercel）の設定で変えてください。</p>

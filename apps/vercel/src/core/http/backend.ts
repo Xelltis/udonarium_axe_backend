@@ -3,8 +3,12 @@ import type { Profile, Secret, Session } from '../auth/secrets.js';
 import type { AdminConfig } from '../config/admin.js';
 import type { LoginConfig } from '../config/login.js';
 import type { Moderation } from '../moderation/activity.js';
-import type { Ban } from '../moderation/bans.js';
+import type { Ban, VoiceAllowance } from '../moderation/bans.js';
 import type { Seat } from '../rooms/host.js';
+import type { VoiceAnswer, VoiceCall } from '../voice/proxy.js';
+import type { HeardSpeech, SpeechAdmission, SpeechClip } from '../voice/speech.js';
+import type { TranscriptionConfig } from '../config/transcription.js';
+import type { VoiceConfig } from '../config/voice.js';
 
 /** The settings the room server's routes need. Each room server keeps its own settings on top of these. */
 export interface ServerConfig {
@@ -23,6 +27,10 @@ export interface ServerConfig {
   contactUrl: string | null;
   /** The seconds from the last person leaving a room until the room is deleted. */
   roomRetentionSeconds: number;
+  /** The voice call through Cloudflare Realtime. Null when the room server carries none. */
+  voice: VoiceConfig | null;
+  /** The transcription of the call. Null when the room server does not transcribe. */
+  transcription: TranscriptionConfig | null;
 }
 
 /** Who made a room, kept for the operator. */
@@ -195,7 +203,28 @@ export interface ServerBackend {
     seats(roomKey: string): Promise<Seat[]>;
     /** Closes the connections in the room that the ban covers. */
     expel(roomKey: string, ban: Ban): Promise<void>;
+    /** Has the room go by what the operator now lets it use of the voice call (RoomEngine.allowVoice). */
+    allowVoice(roomKey: string, voice: VoiceAllowance): Promise<void>;
+    /**
+     * Answers a request to the room's voice routes, whose voice token has been checked (answerVoice).
+     * room-not-found when there is no room.
+     */
+    voice(roomKey: string, call: VoiceCall): Promise<VoiceAnswer>;
+    /**
+     * Whether a clip sent to SPEECH_PATH, whose voice token and form have been checked, is to be heard
+     * (admitSpeech), with the room's minutes a day. room-not-found when there is no room.
+     */
+    admitSpeech(roomKey: string, clip: SpeechClip, minutesPerDay: number): Promise<SpeechAdmission>;
+    /** What Whisper heard in a clip that was let in (speechHeard). */
+    speechHeard(roomKey: string, heard: HeardSpeech): Promise<void>;
+    /** Whisper failed on a clip that was let in (speechFailed). */
+    speechFailed(roomKey: string): Promise<void>;
   };
+  /**
+   * Has Whisper hear a clip in the language given, and returns its answer (textOf reads it). Throws
+   * when it fails. Asked only of a room server that transcribes.
+   */
+  hear(wav: Uint8Array, language: string): Promise<unknown>;
   account(accountKey: string): AccountPort;
   assets: AssetBackend;
   moderation: Moderation;

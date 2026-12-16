@@ -296,6 +296,8 @@ describe('what was uploaded', () => {
         roomStorageLimitBytes: null,
         contactUrl: null,
         roomRetentionSeconds: 3600,
+        voice: null,
+        transcription: null,
       });
       c.set('backend', backend);
       await next();

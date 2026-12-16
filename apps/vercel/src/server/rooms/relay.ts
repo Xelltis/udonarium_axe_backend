@@ -1,6 +1,7 @@
 import { decode, encode } from '@msgpack/msgpack';
 
-import type { Ban } from '../../core/moderation/bans.js';
+import type { TranscriptionStop } from '../../../contracts/protocol.js';
+import type { Ban, VoiceAllowance } from '../../core/moderation/bans.js';
 import type { KeyOf, Redis } from '../redis.js';
 
 // When a room's WebSocket lands on an instance that is not the room's owner, Redis pub/sub carries
@@ -11,6 +12,7 @@ import type { KeyOf, Redis } from '../redis.js';
 //   r:<key>:ctl    The instances with a WebSocket for the room listen. The owner changes, the room
 //                  was deleted.
 //   r:<key>:own    The owner alone listens. Delete the room, or close the seats a ban covers.
+//   r:<key>:speech The owner alone listens. Write what the transcription heard, or turn it off.
 //   i:<ID>         The mark that an instance is alive. Extended every HEARTBEAT_MS.
 //
 // The traffic from one instance goes in order over one connection, so the order within one
@@ -49,6 +51,19 @@ export interface BanControl {
   t: 'ban';
   ban: Ban;
 }
+
+/** To the owner alone: what the operator now lets the room use of the voice call. */
+export interface VoiceControl {
+  t: 'voice';
+  voice: VoiceAllowance;
+}
+
+/**
+ * To the owner alone, from the instance that a clip of speech came to: write what Whisper heard as the
+ * seat's line, or turn the transcription off.
+ */
+export type SpeechControl =
+  { t: 'said'; peerId: string; text: string; endedAt: number } | { t: 'stop'; reason: TranscriptionStop };
 
 /** One of the parts. m is the number the sender gives each message. */
 interface Part {
@@ -91,6 +106,13 @@ export class Relay {
    * rooms for a few minutes while a new version comes in.
    */
   banControlOf = (roomKey: string) => this.key('r', roomKey, 'ban');
+  /**
+   * Heard by the owner alone, for what the operator lets the room use of the voice call. Kept apart
+   * from banControlOf for the same reason.
+   */
+  voiceControlOf = (roomKey: string) => this.key('r', roomKey, 'call');
+  /** Heard by the owner alone, for the transcription. Kept apart from ownerControlOf for the same reason. */
+  speechControlOf = (roomKey: string) => this.key('r', roomKey, 'speech');
   aliveOf = (instance: string) => this.key('i', instance);
 
   /**
@@ -136,7 +158,10 @@ export class Relay {
   }
 
   /** Sends. Returns how many instances got it. When it is sent in parts, the count for the last part. */
-  async publish(channel: string, message: Inbound | Outbound | Control | OwnerControl | BanControl): Promise<number> {
+  async publish(
+    channel: string,
+    message: Inbound | Outbound | Control | OwnerControl | BanControl | VoiceControl | SpeechControl
+  ): Promise<number> {
     const bytes = Buffer.from(encode(message));
     if (bytes.byteLength <= PART_BYTES) return this.redis.publish(channel, bytes);
     const id = ++this.sent;

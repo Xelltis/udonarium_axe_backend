@@ -4,6 +4,10 @@ import { adminContactOf, adminOf, adminStorageAlertOf, adminWebhookOf } from '..
 import type { AdminConfig } from '../core/config/admin';
 import { ConfigError, loginOf } from '../core/config/login';
 import { roomStorageLimitOf } from '../core/config/rooms';
+import { minutesPerDayOf } from '../core/config/transcription';
+import type { TranscriptionConfig } from '../core/config/transcription';
+import { voiceOf } from '../core/config/voice';
+import type { VoiceConfig } from '../core/config/voice';
 import type { LoginConfig } from '../core/config/login';
 import { envSchema } from './schema';
 
@@ -11,6 +15,15 @@ export { ConfigError } from '../core/config/login';
 export type { LoginConfig } from '../core/config/login';
 
 const HOUR_SECONDS = 60 * 60;
+
+/** Turning speech into text with the Workers AI binding (AI). */
+export interface WorkersAiTranscription extends TranscriptionConfig {
+  /**
+   * Where a model that answers as Whisper does is asked in place of Workers AI. Only for tests, which
+   * put a fake model there. Null for Workers AI.
+   */
+  modelUrl: string | null;
+}
 
 export interface AppConfig {
   /** The Origins that rooms, assets and login take requests from. */
@@ -28,6 +41,13 @@ export interface AppConfig {
   roomStorageLimitBytes: number | null;
   /** Where someone the operator turned away can ask about it. Null when none is given. */
   contactUrl: string | null;
+  /** The voice call through Cloudflare Realtime. Null when the room server carries none. */
+  voice: VoiceConfig | null;
+  /**
+   * Transcription of the call, with the Workers AI binding (AI). Null without the call, or unless
+   * TRANSCRIPTION_MINUTES_PER_DAY is set above 0, as Workers AI is billed for what it hears.
+   */
+  transcription: WorkersAiTranscription | null;
 }
 
 export const parseConfig = (env: unknown): AppConfig => {
@@ -36,6 +56,8 @@ export const parseConfig = (env: unknown): AppConfig => {
     throw new ConfigError(`Invalid environment configuration:\n${summarize(result.issues)}`);
   }
   const parsed = result.output;
+  const voice = voiceOf(parsed);
+  const minutesPerDay = minutesPerDayOf(parsed);
 
   return {
     allowedOrigins: parsed.ACCESS_CONTROL_ALLOW_ORIGIN.split(',')
@@ -49,5 +71,8 @@ export const parseConfig = (env: unknown): AppConfig => {
     storageAlertBytes: adminStorageAlertOf(parsed),
     roomStorageLimitBytes: roomStorageLimitOf(parsed),
     contactUrl: adminContactOf(parsed),
+    voice,
+    transcription:
+      voice && minutesPerDay > 0 ? { minutesPerDay, modelUrl: parsed.TRANSCRIPTION_MODEL_URL || null } : null,
   };
 };

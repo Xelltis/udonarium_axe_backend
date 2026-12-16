@@ -269,7 +269,9 @@ describe('what the GM conceals', () => {
     // A note's hint from before protocol 8, without concealed.
     const oldNote = { kind: 'note', mode: '', users: [], owner: '' };
     store.rows.set('note1', rowOf(note, oldNote as unknown as StoredEntry['view']));
-    store.rows.set('card1', rowOf(card, { kind: 'card', front: false, owner: '', hand: '@char1' }));
+    // A card's hint from before protocol 10, without concealed.
+    const oldCard = { kind: 'card', front: false, owner: '', hand: '@char1' };
+    store.rows.set('card1', rowOf(card, oldCard as unknown as StoredEntry['view']));
 
     expect(store.lookup('char1')?.view).toEqual({ kind: 'piece', owner: '', npc: false, concealed: true });
     expect(store.lookup('note1')?.view).toMatchObject({ kind: 'note', concealed: true });

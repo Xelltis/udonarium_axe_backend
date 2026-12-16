@@ -119,6 +119,8 @@ export const createServerDeps = async (
       deleteAssets,
       readBans: () => moderation.fresh(),
       defer,
+      voice: config.voice,
+      transcription: config.transcription,
       timing: options.timing,
     },
     { socketSeconds: config.roomSocketSeconds, parkMs: options.parkMs },
@@ -137,6 +139,8 @@ export const createServerDeps = async (
     moderation,
     upgrades,
     retentionSeconds: config.roomRetentionSeconds,
+    voice: config.voice,
+    transcription: config.transcription,
   };
 };
 

@@ -29,6 +29,15 @@ const start = async () => {
     REDIS_URL: process.env.REDIS_URL ?? 'redis://127.0.0.1:6379',
     REDIS_KEY_PREFIX: testPrefix(),
     BLOB_STORE_ID: 'memory',
+    // The voice call goes to a fake SFU, which the tests answer for.
+    REALTIME_SFU_APP_ID: 'test-app',
+    REALTIME_SFU_APP_SECRET: 'test-app-secret',
+    REALTIME_API_URL: 'https://sfu.test/v1',
+    // The transcription goes to a fake Workers AI, which the same fake SFU answers for.
+    TRANSCRIPTION_MINUTES_PER_DAY: '240',
+    WORKERS_AI_ACCOUNT_ID: 'test-account',
+    WORKERS_AI_API_TOKEN: 'test-workers-ai-token',
+    WORKERS_AI_API_URL: 'https://workers-ai.test/client/v4',
   };
   const config = parseServerConfig(env);
   const bucket = memoryBucket();
@@ -144,6 +153,12 @@ const socketOf = (ws: WebSocket): TestSocket => {
 export const harness: Harness = {
   // Blob can have anything over the body limit uploaded directly. The memory store is set up the same.
   assetUpload: { maxPutBytes: MAX_PUT_BYTES, directUpload: true },
+
+  // Workers AI's REST API wraps the model's answer in its envelope.
+  whisper: {
+    url: 'https://workers-ai.test/client/v4/accounts/test-account/ai/run/@cf/openai/whisper-large-v3-turbo',
+    body: (answer) => ({ result: answer, success: true, errors: [], messages: [] }),
+  },
 
   fetch: async (request) => (await instance()).app.fetch(forVercel(request)),
 

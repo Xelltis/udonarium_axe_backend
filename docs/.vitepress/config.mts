@@ -230,6 +230,7 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: '新しい版にする', link: '/operate/update' },
+          { text: '通話を使えるようにする', link: '/server/voice' },
           { text: 'SkyWay版で困ったとき', link: '/skyway/troubleshooting' },
           { text: 'サーバー版で困ったとき', link: '/server/troubleshooting' },
           { text: 'SkyWay版の設定項目', link: '/skyway/configuration' },
@@ -275,6 +276,7 @@ export default defineConfig({
         collapsed: true,
         items: [
           { text: '一覧', link: '/release-notes/' },
+          { text: 'v1.10.0', link: '/release-notes/v1.10.0' },
           { text: 'v1.9.1', link: '/release-notes/v1.9.1' },
           { text: 'v1.9.0', link: '/release-notes/v1.9.0' },
           { text: 'v1.8.0', link: '/release-notes/v1.8.0' },

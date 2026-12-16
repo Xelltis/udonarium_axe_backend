@@ -132,6 +132,8 @@ describe('parseConfig', () => {
       storageAlertBytes: null,
       roomStorageLimitBytes: null,
       contactUrl: null,
+      voice: null,
+      transcription: null,
     });
   });
 
@@ -183,6 +185,26 @@ describe('parseConfig', () => {
     });
   });
 
+  it('reads the transcription where the call is set up and its minutes a day are given', () => {
+    const voice = { REALTIME_SFU_APP_ID: 'app', REALTIME_SFU_APP_SECRET: 'app-secret' };
+    expect(parseConfig({ ...valid, ...voice }).transcription).toBeNull();
+    expect(parseConfig({ ...valid, ...voice, TRANSCRIPTION_MINUTES_PER_DAY: '' }).transcription).toBeNull();
+    expect(parseConfig({ ...valid, ...voice, TRANSCRIPTION_MINUTES_PER_DAY: '240' }).transcription).toEqual({
+      modelUrl: null,
+      minutesPerDay: 240,
+    });
+    expect(
+      parseConfig({
+        ...valid,
+        ...voice,
+        TRANSCRIPTION_MINUTES_PER_DAY: '30',
+        TRANSCRIPTION_MODEL_URL: 'http://localhost:9000/whisper',
+      }).transcription
+    ).toEqual({ modelUrl: 'http://localhost:9000/whisper', minutesPerDay: 30 });
+    expect(parseConfig({ ...valid, ...voice, TRANSCRIPTION_MINUTES_PER_DAY: '0' }).transcription).toBeNull();
+    expect(parseConfig({ ...valid, TRANSCRIPTION_MINUTES_PER_DAY: '30' }).transcription).toBeNull();
+  });
+
   it.each([
     ['no list of origins', { ACCESS_CONTROL_ALLOW_ORIGIN: undefined }],
     ['a room retention that is not a number', { ROOM_RETENTION_HOURS: 'a day' }],
@@ -205,6 +227,10 @@ describe('parseConfig', () => {
     ['a contact that is not https', { ADMIN_CONTACT_URL: 'http://a.example/ask' }],
     ['a contact that is not a URL', { ADMIN_CONTACT_URL: 'ask the GM' }],
     ['a room limit that is not a whole number of MB', { ROOM_STORAGE_LIMIT_MB: '1.5' }],
+    ['only half of the SFU app', { REALTIME_SFU_APP_ID: 'app' }],
+    ['minutes of transcription that are not a whole number', { TRANSCRIPTION_MINUTES_PER_DAY: '1.5' }],
+    ['a model that is not reached over HTTP', { TRANSCRIPTION_MODEL_URL: 'ftp://model.example/whisper' }],
+    ['a model that is not a URL', { TRANSCRIPTION_MODEL_URL: 'whisper' }],
   ])('turns away %s', (_name, change) => {
     expect(() => parseConfig({ ...valid, ...change })).toThrow(ConfigError);
   });

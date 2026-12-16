@@ -28,6 +28,13 @@ export const assetClaimsOf = (c: Context, login: LoginConfig | null, roomKey: st
   return claims?.room === roomKey ? claims : null;
 };
 
+/** The voice token of a seat of this room, which comes with Authorization: Bearer. Null otherwise. */
+export const voiceClaimsOf = (c: Context, login: LoginConfig, roomKey: string): Claims<'voice'> | null => {
+  const token = bearerTokenOf(c);
+  const claims = token === null ? null : readToken(token, 'voice', login.sessionSecret);
+  return claims?.room === roomKey ? claims : null;
+};
+
 /** The value of Content-Length. Null when it is missing or is not a whole number of 0 or more. */
 export const declaredLengthOf = (c: Context): number | null => {
   const header = c.req.header('Content-Length');

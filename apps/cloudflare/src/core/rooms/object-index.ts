@@ -61,8 +61,9 @@ export abstract class ObjectIndex {
   }
 
   /**
-   * Reads the index from the store when it is first needed. A view hint written before protocol 8
-   * is made again from the contents (in memory only: it is written when the object next is).
+   * Reads the index from the store when it is first needed. A view hint written before the protocol
+   * that let its kind be concealed (8, or 10 for cards and the kinds it added) is made again from the
+   * contents (in memory only: it is written when the object next is).
    */
   private load(): Map<string, StoredEntry> {
     if (this.entries) return this.entries;

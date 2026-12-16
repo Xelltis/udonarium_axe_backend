@@ -1,21 +1,42 @@
 import { DurableObject } from 'cloudflare:workers';
 
-import { PING, PONG } from '../../contracts/protocol';
-import type { PeerRole } from '../../contracts/protocol';
+import { DEFAULT_TRANSCRIPTION_LANGUAGE, PING, PONG } from '../../contracts/protocol';
+import type { PeerRole, TranscriptionState } from '../../contracts/protocol';
 import { deleteRoomAssets } from '../assets/sweep';
 import { parseConfig } from '../config';
 import { hashPassword } from '../core/rooms/password';
 import { RoomEngine } from '../core/rooms/engine';
 import type { RoomInit } from '../core/http/backend';
 import { banCache, seatBarredBy } from '../core/moderation/bans';
-import type { Ban, BanList } from '../core/moderation/bans';
-import type { RoleBook, RoomEvent, RoomFacts, RoomHost, RoomStore, Seat } from '../core/rooms/host';
+import type { Ban, BanList, VoiceAllowance } from '../core/moderation/bans';
+import type { RoleBook, RoomEvent, RoomFacts, RoomHost, RoomStore, Seat, VoiceRoom } from '../core/rooms/host';
+import { MAX_SESSIONS_PER_SEAT, UNSEATED_SESSION_KEEP_MS, answerVoice, refusal } from '../core/voice/proxy';
+import type { PushedTrack, VoiceAnswer, VoiceBook, VoiceCall } from '../core/voice/proxy';
+import { sfuOf } from '../core/voice/sfu';
+import { admitSpeech, dayOf, speechFailed, speechHeard } from '../core/voice/speech';
+import type { HeardSpeech, SpeechAdmission, SpeechBook, SpeechClip } from '../core/voice/speech';
+import type { VoiceConfig } from '../core/config/voice';
 import { MODERATION_NAME } from '../moderation/store';
 import { LOBBY_NAME } from './lobby';
 import { migrate, openStore } from './store';
 
 /** How long to wait before deleting a room again when it could not be deleted all the way (milliseconds). */
 export const WIPE_RETRY_MS = 60_000;
+
+interface VoiceStateRow extends Record<string, SqlStorageValue> {
+  transcribing: number;
+  tab: string;
+  language: string;
+  /** The day (UTC) speech_ms counts. */
+  speech_day: string | null;
+  /** How much speech the transcription let in on speech_day (milliseconds). */
+  speech_ms: number;
+  /** How many clips in a row Whisper failed on. */
+  failures: number;
+  /** Whether the operator lets the room use the call (1), and its transcription, as the room last heard. */
+  call_allowed: number;
+  transcription_allowed: number;
+}
 
 interface RoomRow extends Record<string, SqlStorageValue> {
   room_key: string;
@@ -48,6 +69,10 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
   private deleting = false;
   /** Whether the table of those watching is made in this room's storage. */
   private watchingReady = false;
+  /** Whether the tables of the voice call are made in this room's storage. */
+  private voiceReady = false;
+  /** What the operator lets the room use of the call, as read from voice_state (null before it is read). */
+  private allowance: VoiceAllowance | null = null;
   private readonly engine = new RoomEngine<WebSocket>(this);
   /** The operator's bans, read afresh for each hello. */
   private readonly banned = banCache(() => this.env.MODERATION.getByName(MODERATION_NAME).state());
@@ -194,6 +219,315 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
     );
   }
 
+  // ---- The voice call ----
+
+  /** Answers a request to the room's voice routes, whose voice token the Worker has checked. */
+  async voiceRequest(call: VoiceCall): Promise<VoiceAnswer> {
+    const room = this.roomRow();
+    if (!room || this.deleting) return refusal('room-not-found');
+    const voice = parseConfig(this.env).voice;
+    if (!voice || !this.voiceAllowance().call) return refusal('voice-unavailable');
+    return answerVoice(call, this.voiceBook, sfuOf(voice), room.room_key);
+  }
+
+  /** Has the room go by what the operator now lets it use of the voice call. */
+  allowVoice(allowance: VoiceAllowance): void {
+    this.engine.allowVoice(allowance);
+  }
+
+  voiceAllowance(): VoiceAllowance {
+    if (!this.allowance) {
+      const state = this.voiceState();
+      this.allowance = { call: state.call_allowed === 1, transcription: state.transcription_allowed === 1 };
+    }
+    return this.allowance;
+  }
+
+  setVoiceAllowance(allowance: VoiceAllowance): void {
+    this.voiceTables().exec(
+      'UPDATE voice_state SET call_allowed = ?, transcription_allowed = ?',
+      allowance.call ? 1 : 0,
+      allowance.transcription ? 1 : 0
+    );
+    this.allowance = allowance;
+  }
+
+  /**
+   * Whether a clip of a seat's speech is to be heard (admitSpeech), whose voice token and form the
+   * Worker has checked.
+   */
+  async admitSpeech(clip: SpeechClip, minutesPerDay: number): Promise<SpeechAdmission> {
+    if (!this.roomRow() || this.deleting) return { refused: 'room-not-found' };
+    return admitSpeech(this.speechBook, clip, minutesPerDay);
+  }
+
+  /** What Whisper heard in a clip that was let in (speechHeard). Nothing once the room is gone. */
+  async speechHeard(heard: HeardSpeech): Promise<void> {
+    if (this.roomRow() && !this.deleting) await speechHeard(this.speechBook, heard);
+  }
+
+  /** Whisper failed on a clip that was let in (speechFailed). Nothing once the room is gone. */
+  async speechFailed(): Promise<void> {
+    if (this.roomRow() && !this.deleting) await speechFailed(this.speechBook);
+  }
+
+  /** What the room keeps for its transcription's clips, in SQLite. Asked only while the room is there. */
+  private readonly speechBook: SpeechBook = {
+    roleOf: (peerId, userId) => this.engine.roleOfPeer(peerId, userId),
+    state: () => this.transcriptionState(),
+    count: (ms) => {
+      const day = dayOf();
+      const state = this.voiceState();
+      const before = state.speech_day === day ? state.speech_ms : 0;
+      this.voiceTables().exec('UPDATE voice_state SET speech_day = ?, speech_ms = ?', day, before + ms);
+      return before;
+    },
+    failed: () =>
+      this.voiceTables()
+        .exec<{ failures: number }>('UPDATE voice_state SET failures = failures + 1 RETURNING failures')
+        .one().failures,
+    heard: (peerId, text, endedAt) => {
+      // Written only after a failure: each clip heard would otherwise write the row again.
+      this.voiceTables().exec('UPDATE voice_state SET failures = 0 WHERE failures > 0');
+      if (text !== null) this.engine.transcribed(peerId, text, endedAt);
+    },
+    stop: (reason) => this.engine.stopTranscription(reason),
+  };
+
+  /** The room's transcription as it stands. */
+  private transcriptionState(): TranscriptionState {
+    const state = this.voiceState();
+    return { on: state.transcribing === 1, tab: state.tab, language: state.language };
+  }
+
+  /** What the room keeps of its call: the sessions and tracks of its seats, in SQLite. */
+  private readonly voiceBook: VoiceBook = {
+    roleOf: (peerId, userId) => this.engine.roleOfPeer(peerId, userId),
+    sessionOf: (sessionId) => {
+      if (!this.hasVoiceTables()) return null;
+      const row = this.voiceTables()
+        .exec<{ peer_id: string; user_id: string }>(
+          'SELECT peer_id, user_id FROM voice_sessions WHERE session_id = ?',
+          sessionId
+        )
+        .toArray()[0];
+      return row ? { peerId: row.peer_id, userId: row.user_id } : null;
+    },
+    addSession: (sessionId, { peerId, userId }) => {
+      const sql = this.voiceWritable();
+      if (!sql) return [];
+      sql.exec(
+        'INSERT OR REPLACE INTO voice_sessions (session_id, peer_id, user_id, at) VALUES (?, ?, ?, ?)',
+        sessionId,
+        peerId,
+        userId,
+        Date.now()
+      );
+      // The seat's oldest are forgotten, with whatever they pushed: a reloaded page has left them. (Those
+      // made in the same millisecond keep the order they were made in.) So are those of seats no longer
+      // in the room, once they are UNSEATED_SESSION_KEEP_MS old.
+      const seated = new Set(this.engine.seats().map(({ seat }) => seat.peerId));
+      const old = [
+        ...sql
+          .exec<{ session_id: string; peer_id: string }>(
+            `SELECT session_id, peer_id FROM voice_sessions WHERE peer_id = ?
+             ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?`,
+            peerId,
+            MAX_SESSIONS_PER_SEAT
+          )
+          .toArray(),
+        ...sql
+          .exec<{ session_id: string; peer_id: string }>(
+            'SELECT session_id, peer_id FROM voice_sessions WHERE at < ?',
+            Date.now() - UNSEATED_SESSION_KEEP_MS
+          )
+          .toArray()
+          .filter((row) => !seated.has(row.peer_id)),
+      ];
+      return old.flatMap(({ session_id: id }) => {
+        const pushed = sql
+          .exec<{ peer_id: string; mid: string; track_name: string; at: number }>(
+            'SELECT peer_id, mid, track_name, at FROM voice_tracks WHERE session_id = ?',
+            id
+          )
+          .toArray()
+          .map((track) => ({
+            peerId: track.peer_id,
+            sessionId: id,
+            mid: track.mid,
+            trackName: track.track_name,
+            at: track.at,
+          }));
+        sql.exec('DELETE FROM voice_sessions WHERE session_id = ?', id);
+        sql.exec('DELETE FROM voice_tracks WHERE session_id = ?', id);
+        return pushed;
+      });
+    },
+    // Asked only of a seat whose session was found, so the tables are there.
+    pushedBy: (peerId) =>
+      this.voiceTables()
+        .exec<{ count: number }>('SELECT COUNT(*) AS count FROM voice_tracks WHERE peer_id = ?', peerId)
+        .one().count,
+    addTracks: (tracks: PushedTrack[]) => {
+      const sql = this.voiceWritable();
+      if (!sql) return;
+      for (const track of tracks) {
+        sql.exec(
+          'INSERT OR REPLACE INTO voice_tracks (session_id, mid, peer_id, track_name, at) VALUES (?, ?, ?, ?, ?)',
+          track.sessionId,
+          track.mid,
+          track.peerId,
+          track.trackName,
+          track.at
+        );
+      }
+    },
+    dropTracks: (sessionId, mids) => {
+      if (!this.hasVoiceTables()) return;
+      const sql = this.voiceTables();
+      for (const mid of mids) sql.exec('DELETE FROM voice_tracks WHERE session_id = ? AND mid = ?', sessionId, mid);
+    },
+  };
+
+  /** The voice call, for RoomEngine. None when the Worker carries no call. */
+  voice(): VoiceRoom | null {
+    const config = parseConfig(this.env);
+    if (!config.voice) return null;
+    const voice = config.voice;
+    const transcription = config.transcription;
+    const silence = (peerId: string) => this.closeTracksOf(voice, peerId);
+    return {
+      transcription: () =>
+        transcription && {
+          state: () => this.transcriptionState(),
+          spent: () => {
+            const state = this.voiceState();
+            return state.speech_day === dayOf() && state.speech_ms >= transcription.minutesPerDay * 60_000;
+          },
+          // A run of failures ends with any change: turned on again, it starts afresh.
+          set: (state: TranscriptionState) => {
+            this.voiceTables().exec(
+              'UPDATE voice_state SET transcribing = ?, tab = ?, language = ?, failures = 0',
+              state.on ? 1 : 0,
+              state.tab,
+              state.language
+            );
+          },
+        },
+      silence,
+      hangUp: (peerId) => {
+        silence(peerId);
+        if (!this.hasVoiceTables()) return;
+        const sessions = this.voiceTables()
+          .exec<{ session_id: string }>('SELECT session_id FROM voice_sessions WHERE peer_id = ?', peerId)
+          .toArray()
+          .map((row) => row.session_id);
+        if (sessions.length > 0) this.ctx.waitUntil(sfuOf(voice).deafen(sessions));
+      },
+    };
+  }
+
+  /** Closes, without asking the browser, the tracks a seat pushed, and forgets them. */
+  private closeTracksOf(voice: VoiceConfig, peerId: string): void {
+    // A room that has never been in the call has nothing to close, and is given no tables for it.
+    if (!this.hasVoiceTables()) return;
+    const sql = this.voiceTables();
+    const tracks = sql
+      .exec<{ sessionId: string; mid: string }>(
+        'SELECT session_id AS sessionId, mid FROM voice_tracks WHERE peer_id = ?',
+        peerId
+      )
+      .toArray();
+    if (tracks.length === 0) return;
+    sql.exec('DELETE FROM voice_tracks WHERE peer_id = ?', peerId);
+    this.ctx.waitUntil(sfuOf(voice).closeTracks(tracks));
+  }
+
+  /** The room's transcription and its count of speech. As it starts out, before the tables are made. */
+  private voiceState(): VoiceStateRow {
+    if (!this.hasVoiceTables()) {
+      return {
+        transcribing: 0,
+        tab: '',
+        language: DEFAULT_TRANSCRIPTION_LANGUAGE,
+        speech_day: null,
+        speech_ms: 0,
+        failures: 0,
+        call_allowed: 1,
+        transcription_allowed: 1,
+      };
+    }
+    return this.voiceTables()
+      .exec<VoiceStateRow>(
+        `SELECT transcribing, tab, language, speech_day, speech_ms, failures, call_allowed, transcription_allowed
+         FROM voice_state`
+      )
+      .one();
+  }
+
+  /**
+   * Whether the room has the tables of the voice call. They are made the first time the room's call or
+   * transcription is written to, so that rooms that never use it are not given them.
+   */
+  private hasVoiceTables(): boolean {
+    if (!this.voiceReady) {
+      // The three are made together, voice_state last.
+      this.voiceReady =
+        this.ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'voice_state'").toArray()
+          .length > 0;
+    }
+    return this.voiceReady;
+  }
+
+  /**
+   * The SQL of the room, with the tables of the voice call made. A room made before there was a call
+   * has none, so they are made the first time they are asked for.
+   */
+  private voiceTables(): SqlStorage {
+    const sql = this.ctx.storage.sql;
+    if (!this.voiceReady) {
+      sql.exec(`CREATE TABLE IF NOT EXISTS voice_sessions (
+        session_id TEXT PRIMARY KEY,
+        peer_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        at INTEGER NOT NULL
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS voice_tracks (
+        session_id TEXT NOT NULL,
+        mid TEXT NOT NULL,
+        peer_id TEXT NOT NULL,
+        track_name TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (session_id, mid)
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS voice_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        transcribing INTEGER NOT NULL,
+        tab TEXT NOT NULL,
+        language TEXT NOT NULL,
+        speech_day TEXT,
+        speech_ms INTEGER NOT NULL DEFAULT 0,
+        failures INTEGER NOT NULL DEFAULT 0,
+        call_allowed INTEGER NOT NULL DEFAULT 1,
+        transcription_allowed INTEGER NOT NULL DEFAULT 1
+      )`);
+      sql.exec(
+        "INSERT OR IGNORE INTO voice_state (id, transcribing, tab, language) VALUES (1, 0, '', ?)",
+        DEFAULT_TRANSCRIPTION_LANGUAGE
+      );
+      this.voiceReady = true;
+    }
+    return sql;
+  }
+
+  /**
+   * The SQL of the room's call to write to. None once the room is gone or being deleted, as it may be by
+   * the time the SFU answers, so that nothing is left behind it.
+   */
+  private voiceWritable(): SqlStorage | null {
+    return this.roomRow() && !this.deleting ? this.voiceTables() : null;
+  }
+
   /** Who is in the room now, for the operator's dashboard. */
   seats(): Seat[] {
     return this.engine.seats().map(({ seat }) => seat);
@@ -297,6 +631,7 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
       this.engine.stopFlushing();
       this.storeCache = null;
       this.watchingReady = false;
+      this.voiceReady = false;
       await this.ctx.storage.deleteAll();
       await this.ctx.storage.deleteAlarm();
     } catch (err) {

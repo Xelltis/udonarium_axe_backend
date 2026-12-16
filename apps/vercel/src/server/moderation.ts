@@ -8,7 +8,7 @@ import {
 import type { Activity, ModerationStore } from '../core/moderation/activity.js';
 import type { Passkey } from '../core/admin/webauthn.js';
 import { NO_TIGHTEN } from '../core/moderation/bans.js';
-import type { Ban, BanKind, Pause, Tighten, TightenWeight } from '../core/moderation/bans.js';
+import type { Ban, BanKind, Pause, Tighten, TightenWeight, VoiceAllowance } from '../core/moderation/bans.js';
 import {
   ANONYMOUS_RANK,
   MAX_REPORTS,
@@ -39,6 +39,9 @@ import type { KeyOf, Redis } from './redis.js';
 //   mod:ended:<sid>   STRING  There once an operator has logged out of that session, until it would
 //                             have run out anyway.
 //   mod:pause         HASH    What the operator has stopped for now: rooms, uploads, logins ("1"), and since.
+//                             With them, what it lets the rooms use of the voice call: voiceCall and
+//                             voiceTranscription ("0" when stopped, missing when allowed), read along
+//                             with the rest so that reading the state takes no more commands.
 //   mod:storage       STRING  JSON of the store's size as last counted (once a day, by the sweep).
 //   mod:tighten       HASH    How tight each rate limit is: upload, read, room, auth (1, 2, 4 or 10), and since.
 //   mod:blocked       SET     The assets the operator barred from the dashboard, held with the bans.
@@ -203,13 +206,17 @@ export const redisModeration = (redis: Redis, key: KeyOf, maxReports = MAX_REPOR
       .sort((a, b) => b.createdAt - a.createdAt || Number(a.value > b.value) - Number(a.value < b.value));
   };
 
-  const pause = async (): Promise<Pause> => {
+  /** What is stopped, and what the rooms may use of the voice call, kept in one hash. */
+  const stopped = async (): Promise<{ pause: Pause; voice: VoiceAllowance }> => {
     const kept = await redis.hGetAll(PAUSE);
     return {
-      rooms: kept.rooms === '1',
-      uploads: kept.uploads === '1',
-      logins: kept.logins === '1',
-      since: kept.since ? Number(kept.since) : null,
+      pause: {
+        rooms: kept.rooms === '1',
+        uploads: kept.uploads === '1',
+        logins: kept.logins === '1',
+        since: kept.since ? Number(kept.since) : null,
+      },
+      voice: { call: kept.voiceCall !== '0', transcription: kept.voiceTranscription !== '0' },
     };
   };
 
@@ -231,8 +238,17 @@ export const redisModeration = (redis: Redis, key: KeyOf, maxReports = MAX_REPOR
     bans,
 
     async state() {
-      const [kept, stopped, tight, blocked] = await Promise.all([bans(), pause(), tighten(), redis.sMembers(BLOCKED)]);
-      return { bans: kept, pause: stopped, tighten: tight, blocked };
+      const [kept, { pause, voice }, tight, blocked] = await Promise.all([
+        bans(),
+        stopped(),
+        tighten(),
+        redis.sMembers(BLOCKED),
+      ]);
+      return { bans: kept, pause, tighten: tight, blocked, voice };
+    },
+
+    async setVoice({ call, transcription }) {
+      await redis.hSet(PAUSE, { voiceCall: call ? '1' : '0', voiceTranscription: transcription ? '1' : '0' });
     },
 
     async setBlocked(id, blocked) {
@@ -256,9 +272,10 @@ export const redisModeration = (redis: Redis, key: KeyOf, maxReports = MAX_REPOR
 
     async setPause({ rooms, uploads, logins, since }) {
       const flag = (on: boolean) => (on ? '1' : '0');
+      // Not the whole hash: what the rooms may use of the voice call is kept in it too.
       await redis
         .multi()
-        .del(PAUSE)
+        .hDel(PAUSE, 'since')
         .hSet(PAUSE, {
           rooms: flag(rooms),
           uploads: flag(uploads),

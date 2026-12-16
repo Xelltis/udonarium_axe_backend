@@ -69,7 +69,7 @@ describe('the room store', () => {
         minorVersion: 0.5,
         owner: null,
         parent: '',
-        view: { kind: 'card', front: false, owner: '', hand: '' },
+        view: { kind: 'card', front: false, owner: '', hand: '', concealed: false },
       },
       'peer',
     ]);

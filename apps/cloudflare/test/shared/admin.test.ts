@@ -714,6 +714,8 @@ describe('reading the bans as they stand', () => {
         roomStorageLimitBytes: null,
         contactUrl: null,
         roomRetentionSeconds: 3600,
+        voice: null,
+        transcription: null,
       });
       c.set('backend', backend);
       await next();
@@ -760,53 +762,89 @@ describe('reading the bans as they stand', () => {
   });
 });
 
-describe('closing banned seats', () => {
-  it('goes on to the other rooms when one cannot be reached, and says so in the log', async () => {
+/** The dashboard on a backend of the test's own, with the operator's session and no call. */
+const dashboardOn = (backend: ServerBackend) => {
+  const app = new Hono<ServerEnv>();
+  app.use('*', async (c, next) => {
+    c.set('config', {
+      allowedOrigins: [ORIGIN],
+      login: { discordClientId: 'id', discordClientSecret: 'secret', sessionSecret: SESSION_SECRET },
+      admin: { discordIds: [ADMIN_ID], passkeyReset: [] },
+      adminWebhook: null,
+      storageAlertBytes: null,
+      roomStorageLimitBytes: null,
+      contactUrl: null,
+      roomRetentionSeconds: 3600,
+      voice: null,
+      transcription: null,
+    });
+    c.set('backend', backend);
+    await next();
+  });
+  app.route('/admin', adminRoutes());
+  return async (method: string, path: string, body: unknown) =>
+    app.fetch(
+      new Request(`${ADMIN}/api/${path}`, {
+        method,
+        headers: {
+          'X-Admin-Request': '1',
+          Cookie: await sessionCookieOf({ epoch: 0 }),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      })
+    );
+};
+
+describe('telling the rooms with someone in them', () => {
+  it('closes the banned seats in the other rooms when one cannot be reached, and says so in the log', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const expel = vi
       .fn<ServerBackend['rooms']['expel']>()
       .mockRejectedValueOnce(new Error('gone'))
       .mockResolvedValueOnce(undefined);
     const ban = vi.fn(async () => undefined);
-    const backend = {
+    const call = dashboardOn({
       addressOf: () => '192.0.2.1',
       limit: async () => true,
       lobby: { occupied: async () => ['a', 'b'] },
       rooms: { expel },
       moderation: { ...noModeration, ban },
-    } as unknown as ServerBackend;
-    const app = new Hono<ServerEnv>();
-    app.use('*', async (c, next) => {
-      c.set('config', {
-        allowedOrigins: [ORIGIN],
-        login: { discordClientId: 'id', discordClientSecret: 'secret', sessionSecret: SESSION_SECRET },
-        admin: { discordIds: [ADMIN_ID], passkeyReset: [] },
-        adminWebhook: null,
-        storageAlertBytes: null,
-        roomStorageLimitBytes: null,
-        contactUrl: null,
-        roomRetentionSeconds: 3600,
-      });
-      c.set('backend', backend);
-      await next();
-    });
-    app.route('/admin', adminRoutes());
+    } as unknown as ServerBackend);
 
-    const res = await app.fetch(
-      new Request(`${ADMIN}/api/bans`, {
-        method: 'POST',
-        headers: {
-          'X-Admin-Request': '1',
-          Cookie: await sessionCookieOf({ epoch: 0 }),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ kind: 'discord', value: '42' }),
-      })
-    );
+    const res = await call('POST', 'bans', { kind: 'discord', value: '42' });
 
     expect(res.status).toBe(201);
     expect(ban).toHaveBeenCalledOnce();
     expect(expel).toHaveBeenCalledTimes(2);
     expect(error).toHaveBeenCalledWith('Could not close the banned seats in a room:', expect.any(Error));
+  });
+
+  it('tells the other rooms of the call when one cannot be reached, and says so in the log', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const allowVoice = vi
+      .fn<ServerBackend['rooms']['allowVoice']>()
+      .mockRejectedValueOnce(new Error('gone'))
+      .mockResolvedValueOnce(undefined);
+    const setVoice = vi.fn(async () => undefined);
+    const call = dashboardOn({
+      addressOf: () => '192.0.2.1',
+      limit: async () => true,
+      lobby: { occupied: async () => ['a', 'b'] },
+      rooms: { allowVoice },
+      moderation: { ...noModeration, setVoice },
+    } as unknown as ServerBackend);
+    const stopped = { call: false, transcription: false };
+
+    const res = await call('PUT', 'voice', stopped);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ voice: stopped, carries: stopped });
+    expect(setVoice).toHaveBeenCalledWith(stopped);
+    expect(allowVoice.mock.calls).toEqual([
+      ['a', stopped],
+      ['b', stopped],
+    ]);
+    expect(error).toHaveBeenCalledWith('Could not tell a room of the voice call:', expect.any(Error));
   });
 });

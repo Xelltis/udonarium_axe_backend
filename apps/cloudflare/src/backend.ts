@@ -6,7 +6,9 @@ import { webhookAlerts } from './core/moderation/alerts';
 import type { ModerationStore } from './core/moderation/activity';
 import { banCache } from './core/moderation/bans';
 import type { BanCache } from './core/moderation/bans';
+import { WHISPER, whisperInput } from './core/voice/speech';
 import { r2Assets } from './assets/r2';
+import { parseConfig } from './config';
 import { MODERATION_NAME } from './moderation/store';
 import { LOBBY_NAME } from './rooms/lobby';
 
@@ -92,6 +94,23 @@ export const cloudflareBackend = (env: Env, waitUntil: (work: Promise<unknown>) 
       expel: async (roomKey, ban) => {
         await room(roomKey).expel(ban);
       },
+      allowVoice: (roomKey, voice) => room(roomKey).allowVoice(voice),
+      voice: (roomKey, call) => room(roomKey).voiceRequest(call),
+      admitSpeech: (roomKey, clip, minutesPerDay) => room(roomKey).admitSpeech(clip, minutesPerDay),
+      speechHeard: (roomKey, heard) => room(roomKey).speechHeard(heard),
+      speechFailed: (roomKey) => room(roomKey).speechFailed(),
+    },
+    hear: async (wav, language) => {
+      const input = whisperInput(wav, language);
+      const modelUrl = parseConfig(env).transcription?.modelUrl;
+      if (!modelUrl) return env.AI.run(WHISPER, input);
+      const response = await fetch(modelUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      if (!response.ok) throw new Error(`The model answered ${response.status}`);
+      return response.json();
     },
     account: (accountKey) => env.ACCOUNTS.getByName(accountKey),
     assets: r2Assets(env, waitUntil, limit),

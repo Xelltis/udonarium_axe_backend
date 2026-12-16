@@ -16,6 +16,7 @@ import {
   requestUpload,
 } from './assets.js';
 import { postReport } from './reports.js';
+import { voiceRoutes } from './voice.js';
 
 /** A room's key: a 128-bit random number written in lowercase hex. */
 export const ROOM_KEY = /^[0-9a-f]{32}$/;
@@ -138,6 +139,9 @@ roomRoutes.post('/:roomKey/assets/:id/uploads/complete', (c) =>
 roomRoutes.post('/:roomKey/reports', (c) =>
   ROOM_KEY.test(c.req.param('roomKey')) ? postReport(c) : fail(c, 400, 'invalid-id')
 );
+
+/** The voice call (VOICE_PATH). */
+roomRoutes.route('/:roomKey/voice', voiceRoutes);
 
 roomRoutes.get('/:roomKey/ws', async (c) => {
   const roomKey = c.req.param('roomKey');
