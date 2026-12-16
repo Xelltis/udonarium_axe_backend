@@ -119,6 +119,19 @@ const vercelHeaders = (headers: Headers): Headers => {
 
 const forVercel = (request: Request): Request => new Request(request, { headers: vercelHeaders(request.headers) });
 
+/**
+ * Waits until the room a request is for has written what it did so far. A room tells its people of a
+ * change at the same time as it starts writing it to Redis, where the HTTP routes read it, so a request
+ * sent the moment the news arrives can be ahead of the write. In use one comes a round trip later at the
+ * soonest; here nothing is in between, and on a busy machine the request would sometimes win.
+ */
+const roomWritten = async (request: Request): Promise<void> => {
+  const roomKey = /^\/v1\/rooms\/([^/]+)/.exec(new URL(request.url).pathname)?.[1];
+  if (!roomKey) return;
+  const room = await (await instance()).deps.runtime.openRoom(roomKey);
+  await room?.written();
+};
+
 /** Turns a ws client into the tests' shape. Keeps what comes in before a listener is attached. */
 const socketOf = (ws: WebSocket): TestSocket => {
   const inbox: (ArrayBuffer | string)[] = [];
@@ -160,9 +173,13 @@ export const harness: Harness = {
     body: (answer) => ({ result: answer, success: true, errors: [], messages: [] }),
   },
 
-  fetch: async (request) => (await instance()).app.fetch(forVercel(request)),
+  fetch: async (request) => {
+    await roomWritten(request);
+    return (await instance()).app.fetch(forVercel(request));
+  },
 
   fetchWith: async (request, overrides) => {
+    await roomWritten(request);
     const { appWith, deferred } = await instance();
     const res = await appWith(overrides).fetch(forVercel(request));
     await Promise.all([...deferred]);

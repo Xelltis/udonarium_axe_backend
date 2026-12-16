@@ -45,7 +45,7 @@
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.75.0",
-    "vercel": "^68.10.0",
+    "vercel": "^69.2.0",
     "vitest": "^5.1.2",
     "zx": "^8.8.5"
   },
@@ -66,6 +66,8 @@
     "esbuild": "^0.28.1",
     "@tootallnate/once": "^3.0.1",
     "zod": "^4.6.6",
+    "semver@7.5.4": "^7.8.6",
+    "semver@6.3.1": "^6.3.2",
     "@vercel/python-analysis": {
       "js-yaml": "^4.3.2"
     },
