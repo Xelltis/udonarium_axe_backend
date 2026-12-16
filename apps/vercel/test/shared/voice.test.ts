@@ -65,14 +65,18 @@ const refusalOf = async (res: Response) => {
 /** The status of an answer to a clip: 204, or the refusal's code. */
 const outcomeOf = async (res: Response) => (res.status === 204 ? 204 : (await refusalOf(res))[1]);
 
-/** Whether the SFU was asked to close those tracks of a session, without asking the browser. */
+/**
+ * Whether the SFU was asked to close those tracks of a session at once, without asking the browser.
+ * In any order: the Vercel version reads them from a Redis hash, whose order differs from one Redis
+ * server to the next.
+ */
 const closedOn = (seen: ReturnType<typeof fakeSfu>['seen'], sessionId: string, mids: string[]) =>
-  seen.some(
-    (asked) =>
-      asked.method === 'PUT' &&
-      asked.path === `apps/test-app/sessions/${sessionId}/tracks/close` &&
-      JSON.stringify(asked.body) === JSON.stringify({ tracks: mids.map((mid) => ({ mid })), force: true })
-  );
+  seen.some((asked) => {
+    if (asked.method !== 'PUT' || asked.path !== `apps/test-app/sessions/${sessionId}/tracks/close`) return false;
+    const { tracks, force } = asked.body as { tracks: { mid: string }[]; force?: boolean };
+    const closed = tracks.map((track) => track.mid).sort();
+    return force === true && JSON.stringify(closed) === JSON.stringify([...mids].sort());
+  });
 
 describe('the voice token', () => {
   it('comes with welcome and every asset token, naming the room, the seat and its role', async () => {
