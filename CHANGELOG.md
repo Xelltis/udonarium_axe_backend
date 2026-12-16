@@ -1,3 +1,12 @@
+# [1.10.0](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.9.1...v1.10.0) (2026-12-16)
+
+### Features
+
+* **admin:** let the operator stop the voice call and its transcription ([e3192b0](https://github.com/Xelltis/udonarium_axe_backend/commit/e3192b0dd3a62976bddec21905ce0977b5a63f9b))
+* **rooms:** carry the voice call through the Realtime SFU, and transcribe clips of speech ([4bbf03c](https://github.com/Xelltis/udonarium_axe_backend/commit/4bbf03c49f5affd4ba2f7d05a742931f15440273))
+* **rooms:** protocol 10 lets the GM conceal seven more kinds ([d7945dc](https://github.com/Xelltis/udonarium_axe_backend/commit/d7945dc69d5352e2da773a1dedc70958145c0138))
+* **rooms:** protocol 9 with the voice call and its transcription ([3705cb5](https://github.com/Xelltis/udonarium_axe_backend/commit/3705cb54ac4b66f7037245ddad0434747dcd4388))
+
 ## [1.9.1](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.9.0...v1.9.1) (2026-12-08)
 
 ### Bug Fixes
