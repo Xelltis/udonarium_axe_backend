@@ -1,3 +1,9 @@
+## [1.10.1](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.10.0...v1.10.1) (2026-12-16)
+
+### Bug Fixes
+
+* **deps:** bump semver to 7.8.6 and 6.3.2 ([671fd5a](https://github.com/Xelltis/udonarium_axe_backend/commit/671fd5a6b3135de90f58762c669b3c8ae6f723e7))
+
 # [1.10.0](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.9.1...v1.10.0) (2026-12-16)
 
 ### Features
