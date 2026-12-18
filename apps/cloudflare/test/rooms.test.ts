@@ -99,8 +99,8 @@ describe('keeping the room', () => {
         (_instance, state) => new RoomStore(state.storage).entryOf('piece')?.majorVersion ?? null
       );
     const before = await written();
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    const after = await written();
+    // Written a second later, and later still on a busy machine. The first thing there is the last change.
+    const after = await eventually(written, (version) => version !== null);
 
     expect(before).toBeNull();
     expect(after).toBe(5);
