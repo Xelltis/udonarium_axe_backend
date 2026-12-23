@@ -26,7 +26,7 @@
     "@vercel/blob": "^2.9.0",
     "@vercel/functions": "^4.0.7",
     "bcdice": "4.10.0",
-    "hono": "^5.0.3",
+    "hono": "^5.0.5",
     "redis": "^6.4.0",
     "valibot": "^1.6.0",
     "ws": "^8.23.3"
