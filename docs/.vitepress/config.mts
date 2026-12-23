@@ -276,6 +276,7 @@ export default defineConfig({
         collapsed: true,
         items: [
           { text: '一覧', link: '/release-notes/' },
+          { text: 'v1.10.3', link: '/release-notes/v1.10.3' },
           { text: 'v1.10.2', link: '/release-notes/v1.10.2' },
           { text: 'v1.10.1', link: '/release-notes/v1.10.1' },
           { text: 'v1.10.0', link: '/release-notes/v1.10.0' },
