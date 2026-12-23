@@ -1,3 +1,10 @@
+## [1.10.3](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.10.2...v1.10.3) (2026-12-23)
+
+### Bug Fixes
+
+* **deps:** bump hono from 5.0.3 to 5.0.5 ([9e58b17](https://github.com/Xelltis/udonarium_axe_backend/commit/9e58b1753cbb92fb9d4827d8ce38fe639f91e953))
+* **vercel:** bump ws from 8.23.3 to 8.23.4 ([fd3d84e](https://github.com/Xelltis/udonarium_axe_backend/commit/fd3d84eb53b68888577933614e108b6e93e9dd92))
+
 ## [1.10.2](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.10.1...v1.10.2) (2026-12-18)
 
 ### Bug Fixes
