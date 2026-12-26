@@ -45,7 +45,7 @@
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0",
-    "vercel": "^69.5.0",
+    "vercel": "^69.8.0",
     "vitest": "^5.1.2",
     "zx": "^8.8.5"
   },
