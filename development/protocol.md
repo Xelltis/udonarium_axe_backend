@@ -5,7 +5,7 @@
 
 型と定数は`apps/cloudflare/contracts/protocol.ts`に、例は`apps/cloudflare/contracts/fixtures/`にあります。
 このページの内容と食い違うときは、そちらが正しいものです。
-いまの版は**10**です。
+いまの版は**11**です。
 
 部屋に入るには、`GET /v1/rooms/:roomKey/ws`でWebSocketにつなぎ替えます（→ [部屋のサーバーのAPI](https://xelltis.github.io/udonarium_axe_backend/reference/server-api#get-v1-rooms-roomkey-ws)）。
 
@@ -25,7 +25,7 @@
 ```json
 {
   "type": "hello",
-  "protocolVersion": 10,
+  "protocolVersion": 11,
   "peerId": "a1B2c3XyZq9W8e7r6-",
   "userId": "acct_8c5b7f0e-2c1d-4e3f-9a8b-7c6d5e4f3a2b",
   "password": "secret",
@@ -146,7 +146,7 @@ Cloudflare版の見回りは、席が3時間を過ぎて1秒たったときに�
 - `welcome`の`role`は、サーバーが決めた自分の役割（`gm`・`pl`・`guest`）です。自分の`PeerCursor`の`role`はこれにします。
 - `welcome`の`members`には、つないだ本人とサーバーは入りません。
 - サーバー自身のピアIDは`welcome`の`authorityPeerId`（`@authority`）で知らせます。ピアIDの形から推し量らないでください。
-- `welcome`のすぐあとには、必ずサーバーのカタログ（`from`が`@authority`の`data`）が届きます。部屋が空でも、空のカタログが1件届きます。
+- `welcome`のすぐあとには、必ずサーバーのカタログ（`from`が`@authority`の`data`）が届きます。部屋が空でも、空のカタログが1件届きます。GMの席には、カタログと同じ`data`の最後に`BARRED_MEMBERS`も入ります（→ [退室させる](./room-server.md#退室させる)）。
 - `welcome`の`assetUpload`は、アセットの置き方です（→ [置き場所へ直接上げる](https://xelltis.github.io/udonarium_axe_backend/reference/server-api#置き場所へ直接上げる)）。
 - `welcome`の`voice`は、通話の鍵と文字起こしの状態です（→ [通話の鍵](#通話の鍵)）。
 - 省略できる欄は、これからも足すことがあります。知らない欄は無視してください。
@@ -218,13 +218,15 @@ Cloudflare版の見回りは、席が3時間を過ぎて1秒たったときに�
 | `DELETE_GAME_OBJECT`      | 消して印を残し、宛先にかかわらずほかの全員に配る。印を残すかは、送られてきた種類名ではなく、置いてあるものの種類で決める（`PeerCursor`には残さない） |
 | `FORGET_DELETED_OBJECTS`  | 消した印を外し、ほかの全員に配る。見学者からのものは受けない                                                                                         |
 | `ROLE_REQUEST`            | 宛先がサーバーか、宛先なしなら、役割を変える（→ [役割を変える](./room-server.md#役割を変える)）                                                |
+| `EXPEL_REQUEST`           | 宛先がサーバーか、宛先なしなら、人を退室させる（→ [退室させる](./room-server.md#退室させる)）                                                  |
+| `ADMIT_REQUEST`           | 宛先がサーバーか、宛先なしなら、入室を断っている人をまた入れるようにする（→ [退室させる](./room-server.md#退室させる)）                        |
 | `ROLL_REQUEST`            | 宛先がサーバーか、宛先なしなら、ダイスを振って結果の発言を全員に配る（→ [サーバーで振るダイス](#サーバーで振るダイス)）                              |
 | `SYNCHRONIZE_GAME_OBJECT` | 宛先がサーバーか、宛先なしなら、サーバーが答える。足りないものを取り寄せ、消したものは消させる                                                       |
 | `REQUEST_GAME_OBJECT`     | 宛先がサーバーか、宛先なしなら、サーバーが持っているものを返す（消したものには`DELETE_GAME_OBJECT`を、無いものと見えないものには`WITHDRAW_GAME_OBJECT`を返す。親を待っているものは、親が届いたときに渡す）                                                                                       |
 | `REQUEST_CATALOG`         | 宛先がサーバーか、宛先なしなら、サーバーのカタログを返す                                                                                             |
 
 カタログは、1つのイベントに2048件ずつ入れます。
-宛先がほかの参加者になっている`SYNCHRONIZE_GAME_OBJECT`・`REQUEST_GAME_OBJECT`・`REQUEST_CATALOG`・`ROLE_REQUEST`・`ROLL_REQUEST`は、読まずにその人へ届けます。
+宛先がほかの参加者になっている`SYNCHRONIZE_GAME_OBJECT`・`REQUEST_GAME_OBJECT`・`REQUEST_CATALOG`・`ROLE_REQUEST`・`EXPEL_REQUEST`・`ADMIT_REQUEST`・`ROLL_REQUEST`は、読まずにその人へ届けます。
 
 `PeerCursor`は、その席だけが書けて消せます。
 サーバーは、`syncData`の`peerId`・`userId`・`role`を、いつもその席の値で上書きします。
@@ -255,8 +257,10 @@ PLの書き込みは、識別子が`assetIdentifier`や`tag`と合う記録だ�
 | `WITHDRAW_GAME_OBJECT` | `{ identifier }`                      | 消した印を残さずに、手元から外す。書く権限の無い人が作ったものを取り下げさせるとき、見えなくなったものを外させるとき、カタログや`REQUEST_GAME_OBJECT`で見えないもの・無いものを答えるときに使う。取り寄せを待っていたものは、待つのをやめる |
 | `ROLE_REJECTED`        | `{ peerId, role, reason }`            | `ROLE_REQUEST`を断った。理由は[役割を変える](./room-server.md#役割を変える)にある                      |
 | `ROLL_REJECTED`        | `{ identifier, reason }`              | `ROLL_REQUEST`を振らなかった。理由は[サーバーで振るダイス](#サーバーで振るダイス)にある                      |
+| `EXPEL_REJECTED`       | `{ peerId, reason }`                  | `EXPEL_REQUEST`を断った。理由は[退室させる](./room-server.md#退室させる)にある                               |
+| `BARRED_MEMBERS`       | `{ members }`                         | 入室を断っている人の、いまの一覧の全部。GMの席にだけ届く（→ [退室させる](./room-server.md#退室させる)）     |
 
-この4つのイベントは、クライアントが送ってきても、サーバーはだれにも届けません。
+この6つのイベントは、クライアントが送ってきても、サーバーはだれにも届けません。
 
 ## サーバーで振るダイス
 
@@ -307,7 +311,7 @@ Axeは、自分で振るときと同じ形で結果の発言（`chat`）を用�
 | `serverRoll` | `true`                                                               |
 
 - 振れるのは、タブの一覧（`ChatTabList`）の直下にあるタブだけです。ほかのところに置こうとした結果は`invalid`で断ります。見えないところで振り、よい目のときだけ見えるところへ移せないようにするためです。同じ理由で、GMのほかはタブを別の親の下へ移せません。
-- 見学者は、見学者も話せるタブでだけ振れます。
+- 見学者は、自分が話せるタブ（→ [見学者が書けるもの](#見学者が書けるもの)）でだけ振れます。
 - 結果の時刻（`timestamp`）は、サーバーの時刻より10分以上前なら、10分前のところへ寄せます。手元の時計のずれは許しつつ、行を並びの奥へ埋めさせないためです。先の時刻は寄せません。Axeは次の発言をタブの最後の行より後ろの時刻に置くので、先の時刻の行があるタブでも、結果は頼んだ発言のすぐ後ろに並びます。
 - 並びの位置は、`majorIndex`を0にし、`minorIndex`は0以上1未満のときだけ受けます（その外なら0）。Axeが発言に付けるのはこの範囲だけです。
 - 頼んだ結果に付いてきた飾りと印は持ち込みません。`stamp`・`attachmentImageIdentifiers`・`replyTo`・`quoteOf`は空に、`fixd`は`false`にし、`editHistory`・`disclosedAt`・`pseudoDeletedAt`・`afterWhisperAt`・`afterWhisperTo`・`afterWhisperName`は外します。
@@ -350,7 +354,7 @@ Axeは、自分で振るときと同じ形で結果の発言（`chat`）を用�
 | `reason`        | 起きるとき                                                                                                                                                                                                                                             |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `invalid`       | 頼み方の形が違う（結果の発言の形、`suffix`の形、1つの頼みの中で重なる識別子、大きすぎるもの）、版が2の20乗を超える、置くと部屋に置けるものの数（200000）を超える、タブの一覧の直下のタブでないところに置こうとした（振るあいだにタブが消されたときも） |
-| `not-allowed`   | 見学者が、見学者の話せないタブで振ろうとした                                                                                                                                                                                                           |
+| `not-allowed`   | 見学者が、自分の話せないタブで振ろうとした                                                                                                                                                                                                             |
 | `rate-limited`  | 1つの接続から10秒に20回（`MAX_ROLLS_PER_WINDOW`）を超えて頼んだ。`alike`の行は数えない                                                                                                                                                                 |
 | `busy`          | 部屋で振るのを待っている行と頼んだ行を合わせると、64を超える                                                                                                                                                                                           |
 | `not-a-command` | BCDiceのコマンドとして振れなかった（Axeが手元で振っても何も出ないもの）                                                                                                                                                                                |
@@ -478,8 +482,9 @@ GMとPLのAxeは、文字起こしが入っているあいだ、自分のマイ�
 | 同じダイスの下の`common/name`（名前）                                                              | 同じ                                                                                                       | 届けない                                                                                                      |
 | 公開を絞ったメモ（`text-note`の`disclosureMode`が`gm`か`selected`）の`common/title`・`common/text` | 見えない人（GMと持ち主は見える）                                                                           | 文字を`█`にする（空白はそのまま）                                                                             |
 | 同じメモの`detail`の下                                                                             | 同じ                                                                                                       | 届けない                                                                                                      |
-| タブ（`chat-tab`）の発言                                                                           | `plCanView`・`guestCanView`で見てよくない役割（`SystemTab`は誰にでも）                                     | 届けない                                                                                                      |
+| タブ（`chat-tab`）の発言                                                                           | `plCanView`・`guestCanView`で見てよくない役割。ただし`readers`に入っている人には届ける（`SystemTab`は誰にでも）                                     | 届けない                                                                                                      |
 | リアクション（`chat-reaction`）                                                                    | その発言が届かない人                                                                                       | 届けない                                                                                                      |
+| `masterOnly`が`true`の進行度の時計（`progress-clock`）                                             | GMのほか                                                                                                   | 届けない                                                                                                      |
 | GMが伏せたもの（下の2通り）                                                                        | GMと、そのものか上にある親のどれかの持ち主（`attributes.owner`）のほか。役割は見ない                       | 殻にする（下に書く）                                                                                          |
 | 伏せたものの下にあるもの                                                                           | 同じ                                                                                                       | 届けない                                                                                                      |
 
@@ -487,6 +492,15 @@ GMの伏せかたは2通りあります。
 
 - 置き場所で伏せる：`character`・`text-note`・`dice-symbol`・`coin`・`card-stack`・`card`・`range`・`table-ruler`・`effect-field`の`attributes.location.name`を`concealed`にします。現すと`table`に戻ります。カードは卓の上の1枚だけで、手札と山札の中のカードは伏せません（山札は山札ごと伏せます）。伏せたカードは、表向きでも、覗いている人（`owner`）のほかには殻にします
 - 物入れにしまう：`terrain`・`table-mask`・`floor-picture`・`light-source`・`white-board`・`table-ambience`の親を、卓（`game-table`）の下の物入れ（`board-stash`）にします。現すと親が卓に戻ります。物入れ自体は全員に届けます。PLが押したスイッチも、物入れにものをしまうためです
+
+GMは、`chat-tab`の`attributes.readers`にユーザーIDを空白で区切って並べ、タブを読める人を1人ずつ選べます。
+そのときAxeは、`plCanView`・`plCanSpeak`・`guestCanView`・`guestCanSpeak`をどれも`false`にします。
+選ばれた人にも、秘話は宛先と送り主にだけ届け、シークレットの中身は伏せます。
+タブそのもの（名前、`readers`、ユーザーIDから名前へのJSONの`readerNames`）は全員に届けます。サーバーは`readerNames`を読みません。
+
+進行度の時計のうち、サーバーが読む属性は`masterOnly`だけです。
+`name`・`segments`・`filled`・`color`・`openToPlayers`・`announces`・`order`は、読まずに配ります。
+`openToPlayers`が`false`の時計の`filled`もPLは書けます。スイッチを押したPLの席が、時計を進めることがあるためです。
 
 殻は、伏せたものの置き場所だけを残した形です。
 `parentIdentifier`・`majorIndex`・`minorIndex`は残し、`value`を`''`に、`attributes`を`location`の`{ name, x: 0, y: 0 }`だけにします（位置と`surface`も外します）。
@@ -499,7 +513,7 @@ GMの伏せかたは2通りあります。
 データ要素は、親をたどった名前の道筋（根のデータ要素の下から、たとえば`image/front`）で見分けます。識別子の形（`front_<カードのID>`）では見分けません。
 親がまだ届いていないもの（親の識別子のものを、サーバーがまだ持っていないもの）は、決まりを当てられないので、だれにも配りません。部屋の読み込みや複製では、子が親より先に届くことがあるためです。
 
-- 見え方が変わったら（カードをめくる、手札に入れる、秘話の宛先を変える、タブを開く、役割が変わる、キャラクターの持ち主が変わるか消える、伏せる、現す）、見えるようになった人に渡し、見えなくなった人には`WITHDRAW_GAME_OBJECT`で外させます。書き込まれたもの自身は、書いた人からの`UPDATE_GAME_OBJECT`で渡します。その子孫、リアクション、キャラクターの手札のカードと、役割が変わったときは、`AUTHORITATIVE_OBJECT`で渡します。
+- 見え方が変わったら（カードをめくる、手札に入れる、秘話の宛先を変える、タブを開く、タブを読める人を変える、時計をGMだけのものにする、役割が変わる、キャラクターの持ち主が変わるか消える、伏せる、現す）、見えるようになった人に渡し、見えなくなった人には`WITHDRAW_GAME_OBJECT`で外させます。書き込まれたもの自身は、書いた人からの`UPDATE_GAME_OBJECT`で渡します。その子孫、リアクション、キャラクターの手札のカードと、役割が変わったときは、`AUTHORITATIVE_OBJECT`で渡します。
 - 殻になった人と、殻から中身が見えるようになった人には、書き込まれたもの自身も`AUTHORITATIVE_OBJECT`で渡します。版にかかわらず置き換えて、伏せる前の中身を手元に残さないためです。現したときは、親を子より先に渡します。
 - カタログ、`REQUEST_GAME_OBJECT`への答え、サーバーで振ったダイスも、同じ決まりで届けます。クライアントのカタログに見えないものや、親がまだ届いていないものがあれば（GMのほか）、`WITHDRAW_GAME_OBJECT`を返します。
 - 見えないものに書こうとすると、`WITHDRAW_GAME_OBJECT`が返り、何も変わりません。見えないものは消せません。
@@ -522,9 +536,11 @@ GMでない人は、書き込みで自分に見えるものを増やせません
 - カードの`owner`を、自分と空のほか（ほかの人）にする書き込み
 - 山札（`card-stack`）の中のカードに持ち主か手札の印（`location`の`hand:<userId>`か`hand:@<キャラクターの識別子>`）を付ける書き込みと、どちらかの付いたカードを山札に入れる書き込み（持ち主と手札の人はその表を見られるため）。どちらかの付いたカードを山札の中に新しく作る書き込みも、カードを持つもの（Axeの`cardRoot`）ごと山札に入れる書き込みも、まだ無い親の下に移しておいたカードの上に、その親を山札の中に作る書き込みも同じです。いっしょに送った書き込みも1つずつ判定するので、持ち主を付けて引いたカードを、持ち主を付けたまま同じフレームで戻すこともできません（持ち主を外して戻すのは通します。→ `docs/operate/security.md`の「守っていないこと」）。山札から手札などへ引くことは通します
 - ほかの人の手札（`location`が`hand:<ほかの人のuserId>`か、`owner`が自分でないキャラクターの手札）にあるカードの、向き・持ち主・場所を変える書き込み。持ち主のいないキャラクターの手札も当たります。ただし、だれも覗いていない（`owner`が空の）まま、自分の手札か、自分が持ち主のキャラクターの手札へ移すこと（ほかの人の手札から1枚引くこと）は通します。裏向きだったカードは裏向きのまま引きます。表向きだったカードは、表のままでも引けます
-- タブ（`chat-tab`）の`plCanView`・`guestCanView`（だれが読めるか）を変える書き込み。だれが話せるか（`plCanSpeak`・`guestCanSpeak`）は変えられます
+- タブ（`chat-tab`）の`plCanView`・`guestCanView`・`readers`（だれが読めるか）を変える書き込み。だれが話せるか（`plCanSpeak`・`guestCanSpeak`）は変えられます
 - タブを別の親の下へ移す書き込み（タブはタブの一覧の直下にだけ置く）
 - いまそのメモが読めない人が、持ち主のいないメモを自分のものにする書き込み（GMだけのメモは取れない）
+
+進行度の時計の`masterOnly`を`true`にする書き込みは断らず、`masterOnly`だけを`false`に直して受け取り、送り主には直したものを`AUTHORITATIVE_OBJECT`で返します。新しく作る時計も同じです。
 
 置き場所で伏せたものの`location.name`は、PLも書き換えられます。
 スイッチの「伏せる」「現す」は、押した人の席から書くためです。
@@ -535,8 +551,8 @@ GMでない人は、書き込みで自分に見えるものを増やせません
 見学（`guest`）の人が書けるのは、次のものだけです。
 
 - 自分の`PeerCursor`（書き換えと、消すこと）
-- 見学者も話せるタブ（`chat-tab`の`attributes.guestCanSpeak`が`true`）への新しい発言（`chat`）。ダイスの結果のように`from`が本人でないものも書ける
-- 見学者も話せるタブにある、自分の発言（`attributes`の`from`か`originFrom`が自分の`userId`）の書き直し（シークレットを外すことも含む）
+- 話せるタブ（`chat-tab`の`attributes.guestCanSpeak`が`true`か、`attributes.readers`に自分が入っているもの）への新しい発言（`chat`）。ダイスの結果のように`from`が本人でないものも書ける
+- 話せるタブにある、自分の発言（`attributes`の`from`か`originFrom`が自分の`userId`）の書き直し（シークレットを外すことも含む）
 - 自分のリアクションの記録（`chat-reaction`）。消すことと、スタンプを減らすだけの書き換えは、いつでもできる。作ることとスタンプを付けることは、部屋の設定で見学のリアクションを入にしているあいだだけできる（→ [部屋の設定で絞る書き込み](#部屋の設定で絞る書き込み)）
 
 それ以外の`UPDATE_GAME_OBJECT`と`DELETE_GAME_OBJECT`は配らず、見学者の画面で戻させます。
@@ -586,6 +602,7 @@ GMは、部屋の設定（識別子`Config`、種類`config`）の`attributes`�
 | `replaced`          | 同じ人が同じピアIDで新しくつないだ。つなぎ直すと新しい方を追い出すので、つなぎ直さない                                                                                                                                                 |                    |
 | `unauthorized`      | `accessToken`が無効か期限切れ、または`userId`がアカウントと違う。トークンを替えてつなぎ直す                                                                                                                                            |         ○          |
 | `banned`            | 運営する人が、送信元かアカウントをBANしている（`hello`のときと、BANしたときに入っている席）。BANが解けるまで入れないので、つなぎ直さない                                                                                               |                    |
+| `expelled`          | 部屋のGMがその人を退室させた（その人のすべての席）。入室を断っている人の`hello`のときも。その部屋だけのことで、`banned`とは別。自分ではつなぎ直さない（→ [退室させる](./room-server.md#退室させる)）                                  |                    |
 | `room-deleted`      | GMか運営する人が部屋を削除した。部屋はもう無いので、つなぎ直さない                                                                                                                                                                     |                    |
 | `idle`              | 3時間（`IDLE_SECONDS`）のあいだ`active`が届かなかった。`hello`の`idleMs`がそれ以上のときも。自分ではつなぎ直さず、人が操作してからつなぎ直す                                                                                           |         ○          |
 
@@ -631,4 +648,5 @@ npmには出していません。
 版8は、封筒の形を変えずに、この決まりだけを変えました。
 版9は、通話の鍵（`welcome`と`asset-token`の`voice`）と、運営する人が通話を止めたことを知らせる`voice`と、文字起こし（`transcription`と、発言の`transcription`の印と、声の区切りを送る`voice/speech`）を足しました。
 版10は、封筒の形を変えずに、GMが伏せられる種類を7つ足しました（カード・範囲・定規・効果範囲を置き場所で、明かり・ホワイトボード・卓の音を物入れで）。
+版11は、封筒の形を変えずに、読める人を1人ずつ選んだタブと、GMだけの進行度の時計と、GMが人を退室させるイベント（`EXPEL_REQUEST`・`EXPEL_REJECTED`・`ADMIT_REQUEST`・`BARRED_MEMBERS`とコードの`expelled`）を足しました。
 版の違うAxeは`protocol-mismatch`で断られ、読み込み直すよう案内されます。

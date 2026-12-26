@@ -87,6 +87,7 @@ Axeの画面や、開発者ツールの**コンソール**に出た理由を、�
 | `idle`                   | Axeを開いたまま3時間操作しなかったので、部屋から外した。Axeの「部屋に戻る」で入り直す                                                                                                                                                   |
 | `unauthorized`           | アクセストークンが切れたか、無効。Axeがトークンを替えてつなぎ直す。繰り返すなら、ログインし直す                                                                                                                                         |
 | `banned`                 | 運営する人が、送信元のIPアドレスかDiscordのアカウントをBANした。Axeはつなぎ直さない（→ [管理画面とBAN](/operate/admin)）                                                                                                                |
+| `expelled`               | 部屋のGMが退室させたか、入室を断っている。また入れるようにするのは、その部屋のGM（→ [退室させる](/server/#退室させる)）                                                                                                                 |
 | `bad-message`            | 送ったものが読めなかったか、ほかの人のピアIDを名乗った                                                                                                                                                                                  |
 | `too-many-messages`      | 短いあいだに送りすぎた。ふつうに遊んでいて起きるなら、[Issues](https://github.com/Xelltis/udonarium_axe_backend/issues)で知らせてください                                                                                               |
 
