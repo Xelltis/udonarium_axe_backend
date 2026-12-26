@@ -1,3 +1,10 @@
+# [1.11.0](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.10.3...v1.11.0) (2026-12-26)
+
+### Features
+
+* **rooms:** know people kept out of a room by their account ([bd21b00](https://github.com/Xelltis/udonarium_axe_backend/commit/bd21b0032ba2cfa358277e76c4aab0f2c1ca4f03))
+* **rooms:** protocol 11 with chosen readers, expelling and GM clocks ([aeb2a42](https://github.com/Xelltis/udonarium_axe_backend/commit/aeb2a424725edc58130c61e0f8ed5142383e39bc))
+
 ## [1.10.3](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.10.2...v1.10.3) (2026-12-23)
 
 ### Bug Fixes
