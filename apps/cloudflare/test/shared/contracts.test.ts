@@ -18,6 +18,7 @@ import {
   CONFIG_ALIAS,
   CONFIG_IDENTIFIER,
   ERROR_CODES,
+  EXPEL_REJECT_REASONS,
   PROTOCOL_VERSION,
   ROLE_REJECT_REASONS,
   ROLL_REJECT_REASONS,
@@ -31,7 +32,13 @@ import {
 import type { UpdateVerdict } from '../../contracts/protocol.js';
 import type { ObjectContext } from '../../contracts/protocol.js';
 import * as tokens from '../../src/core/auth/tokens.js';
-import { clientMessageSchema, roleRequestSchema, rollRequestSchema } from '../../src/core/rooms/messages.js';
+import {
+  admitRequestSchema,
+  clientMessageSchema,
+  expelRequestSchema,
+  roleRequestSchema,
+  rollRequestSchema,
+} from '../../src/core/rooms/messages.js';
 import { describe as describeObject, viewKind } from '../../src/core/rooms/visibility.js';
 import type { ViewEntry, Viewer } from '../../src/core/rooms/visibility.js';
 import { FakeConn, FakeHost } from './fake-host.js';
@@ -85,8 +92,10 @@ describe('the event contract', () => {
     expect(events.authorityOnly).toEqual([...AUTHORITY_ONLY_EVENTS]);
     expect(events.roleRejectReasons).toEqual([...ROLE_REJECT_REASONS]);
     expect(events.rollRejectReasons).toEqual([...ROLL_REJECT_REASONS]);
+    expect(events.expelRejectReasons).toEqual([...EXPEL_REJECT_REASONS]);
     expect(ROLE_REJECT_REASONS).toContain(events.roleRejected.reason);
     expect(ROLL_REJECT_REASONS).toContain(events.rollRejected.reason);
+    expect(EXPEL_REJECT_REASONS).toContain(events.expelRejected.reason);
     expect(events.transcriptionRefusals).toEqual([...TRANSCRIPTION_REFUSALS]);
     expect(events.transcriptionStops).toEqual([...TRANSCRIPTION_STOPS]);
   });
@@ -105,6 +114,11 @@ describe('the event contract', () => {
 
   it('takes the role request', () => {
     expect(safeParse(roleRequestSchema, events.roleRequest).success).toBe(true);
+  });
+
+  it('takes the requests to have someone leave and to let them in again', () => {
+    expect(safeParse(expelRequestSchema, events.expelRequest).success).toBe(true);
+    expect(safeParse(admitRequestSchema, events.admitRequest).success).toBe(true);
   });
 });
 

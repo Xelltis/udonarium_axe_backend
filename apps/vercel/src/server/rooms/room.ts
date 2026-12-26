@@ -6,6 +6,7 @@ import type { TranscriptionConfig } from '../../core/config/transcription.js';
 import type { VoiceConfig } from '../../core/config/voice.js';
 import { RoomEngine } from '../../core/rooms/engine.js';
 import type {
+  BarredBook,
   RoleBook,
   RoomEvent,
   RoomFacts,
@@ -113,6 +114,13 @@ interface KeptTranscription {
   spentDay: string | null;
 }
 
+/** Someone a GM keeps out, as kept under their user id: with the mark of their account (roomBarMark). */
+interface KeptOut {
+  name: string;
+  barredAt: number;
+  mark: string | null;
+}
+
 /**
  * One room. While this instance is the room's owner (holds the lease), it keeps the room's state in
  * memory and leaves relaying and syncing to RoomEngine. The counterpart of the Cloudflare version's
@@ -144,6 +152,8 @@ export class VercelRoom implements RoomHost<Conn> {
     private readonly roleMap: Map<string, PeerRole>,
     private readonly objects: RedisRoomStore | null,
     private readonly watchers = new Set<string>(),
+    /** Those kept out by user id, the oldest first. */
+    private readonly keptOut = new Map<string, KeptOut>(),
     private readonly transcription: KeptTranscription = {
       state: { on: false, tab: '', language: DEFAULT_TRANSCRIPTION_LANGUAGE },
       spentDay: null,
@@ -178,9 +188,10 @@ export class VercelRoom implements RoomHost<Conn> {
     const write = async (ops: Op[]) => {
       if (!(await fencedWrite(deps.redis, keys, lease, ops))) room.stepDown();
     };
-    const [roles, watching, objects, transcription] = await Promise.all([
+    const [roles, watching, barred, objects, transcription] = await Promise.all([
       deps.redis.hGetAll(keys.roles),
       deps.redis.sMembers(keys.watching),
+      deps.redis.hGetAll(keys.barred),
       RedisRoomStore.load(binaryOf(deps.redis), keys, write, deps.tombstoneLimits),
       deps.redis.hGetAll(keys.transcription),
     ]);
@@ -193,6 +204,7 @@ export class VercelRoom implements RoomHost<Conn> {
       new Map(Object.entries(roles) as [string, PeerRole][]),
       objects,
       new Set(watching),
+      keptOutOf(barred),
       { state: transcriptionStateOf(transcription), spentDay: transcription.spent ?? null }
     );
     room.allowance = meta.voice;
@@ -460,6 +472,22 @@ export class VercelRoom implements RoomHost<Conn> {
     },
   };
 
+  /** Those a GM keeps out. Kept in memory, and written to Redis in the background. */
+  readonly barred: BarredBook = {
+    has: (userId) => this.keptOut.has(userId),
+    hasMark: (mark) => [...this.keptOut.values()].some((kept) => kept.mark === mark),
+    list: () => Array.from(this.keptOut, ([userId, { name, barredAt }]) => ({ userId, name, barredAt })),
+    add: ({ userId, name, barredAt }, mark) => {
+      const kept: KeptOut = { name, barredAt, mark };
+      this.keptOut.set(userId, kept);
+      this.persist([{ command: 'HSET', key: this.keys.barred, args: [userId, JSON.stringify(kept)] }]);
+    },
+    remove: (userId) => {
+      this.keptOut.delete(userId);
+      this.persist([{ command: 'HDEL', key: this.keys.barred, args: [userId] }]);
+    },
+  };
+
   /** Writes a role, and where the GM changed it, ends any watching in the same write. */
   private setRole(userId: string, role: PeerRole, endWatching = false): void {
     this.roleMap.set(userId, role);
@@ -635,6 +663,14 @@ export class VercelRoom implements RoomHost<Conn> {
   }
 }
 
+/** Those kept out as Redis has them, the oldest first: a hash gives its fields in no order. */
+const keptOutOf = (barred: Record<string, string>): Map<string, KeptOut> =>
+  new Map(
+    Object.entries(barred)
+      .map(([userId, value]): [string, KeptOut] => [userId, JSON.parse(value) as KeptOut])
+      .sort(([, a], [, b]) => a.barredAt - b.barredAt)
+  );
+
 /** Deletes everything the room kept from Redis. */
 export const wipeRoom = async (redis: Redis, key: KeyOf, roomKey: string): Promise<void> => {
   const keys = roomKeysOf(key, roomKey);
@@ -645,6 +681,7 @@ export const wipeRoom = async (redis: Redis, key: KeyOf, roomKey: string): Promi
       keys.meta,
       keys.roles,
       keys.watching,
+      keys.barred,
       keys.seats,
       keys.objects,
       keys.tombstones,

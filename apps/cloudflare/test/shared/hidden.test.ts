@@ -937,6 +937,7 @@ describe('what is handed back and then deleted', () => {
       ['AUTHORITATIVE_OBJECT', 'name_c9'],
     ]);
     await t.bob.next('asset-token');
+    await t.bob.barredMembers();
 
     t.bob.emit([{ eventName: SyncEvent.DELETE, data: { aliasName: 'card', identifier: 'c9' } }]);
 
@@ -956,6 +957,7 @@ describe('what is handed back and then deleted', () => {
       ['AUTHORITATIVE_OBJECT', 'name_c8'],
     ]);
     await t.bob.next('asset-token');
+    await t.bob.barredMembers();
 
     const loaded = cardTree('c8', { state: 1 }, 5);
     const tree = [loaded.card, ...loaded.elements];
@@ -1130,6 +1132,7 @@ describe('roles and what they see', () => {
       ['AUTHORITATIVE_OBJECT', 'name_c6'],
     ]);
     await t.alice.next('asset-token');
+    expect(await t.alice.barredMembers()).toEqual([]);
 
     t.gm.emit([{ eventName: AuthorityEvent.ROLE_REQUEST, data: { peerId: 'alice', role: 'pl' } }]);
     expect(ids(await t.alice.events())).toEqual([

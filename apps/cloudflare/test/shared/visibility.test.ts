@@ -128,6 +128,21 @@ group('describe', () => {
       kind: 'tab',
       pl: true,
       guest: true,
+      readers: [],
+    });
+    expect(describe(context('chat-tab', 't', { attributes: { readers: ' u-pl  u-guest ' } })).view).toEqual({
+      kind: 'tab',
+      pl: false,
+      guest: false,
+      readers: ['u-pl', 'u-guest'],
+    });
+    expect(describe(context('progress-clock', 'k', { attributes: { masterOnly: true } })).view).toEqual({
+      kind: 'clock',
+      masterOnly: true,
+    });
+    expect(describe(context('progress-clock', 'k', { attributes: { masterOnly: 'true' } })).view).toEqual({
+      kind: 'clock',
+      masterOnly: false,
     });
     expect(describe(context('chat-reaction', 'r', { messageIdentifier: 'm' })).view).toEqual({
       kind: 'reaction',

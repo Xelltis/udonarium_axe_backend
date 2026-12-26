@@ -84,6 +84,10 @@ export type TranscriptionRequest = Extract<InferOutput<typeof clientMessageSchem
 
 export const roleRequestSchema = object({ peerId: string(), role: picklist(PEER_ROLES) });
 
+export const expelRequestSchema = object({ peerId: string(), bar: boolean() });
+
+export const admitRequestSchema = object({ userId: string() });
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && value.constructor === Object;
 

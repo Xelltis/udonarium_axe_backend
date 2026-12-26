@@ -68,7 +68,7 @@ const tablesOf = (roomKey: string) =>
   runInDurableObject(stubOf(roomKey), (_instance, state) =>
     state.storage.sql
       .exec<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('room', 'seats', 'pages')"
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('room', 'seats', 'pages', 'barred')"
       )
       .toArray()
       .map((row) => row.name)
@@ -77,7 +77,11 @@ const tablesOf = (roomKey: string) =>
 describe('deleting a room', () => {
   it('leaves nothing of the room in its storage, and no clock', async () => {
     const roomKey = await createRoom({}, 'gm');
-    await join(roomKey, 'gm');
+    const { client } = await join(roomKey, 'gm');
+    const pl = await join(roomKey, 'pl');
+    client.emit([{ eventName: AuthorityEvent.EXPEL_REQUEST, data: { peerId: 'pl', bar: true } }]);
+    await pl.client.closed;
+    expect(await tablesOf(roomKey)).toContain('barred');
 
     expect((await deleteRoom(roomKey, 'user-gm')).status).toBe(204);
 

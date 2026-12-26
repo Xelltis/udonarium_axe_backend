@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { packSecret, unpackSecret } from '../../src/core/auth/session.js';
-import { base64url, readToken, signToken } from '../../src/core/auth/tokens.js';
+import { base64url, readToken, roomBarMark, signToken } from '../../src/core/auth/tokens.js';
 
 const SECRET = 'a-secret-for-the-token-tests-only!';
 
@@ -64,6 +64,21 @@ describe('signed tokens', () => {
 
   it('takes nothing with an empty secret, which anybody could sign with', () => {
     expect(readToken(access(60, ''), 'access', '')).toBeNull();
+  });
+});
+
+describe('the mark of an account kept out of a room', () => {
+  it('is the same each time, and another for each account, room and secret', () => {
+    const mark = roomBarMark('discord:42', 'room-a', SECRET);
+
+    expect(roomBarMark('discord:42', 'room-a', SECRET)).toBe(mark);
+    const others = [
+      roomBarMark('discord:43', 'room-a', SECRET),
+      roomBarMark('discord:42', 'room-b', SECRET),
+      roomBarMark('discord:42', 'room-a', `${SECRET}!`),
+    ];
+    expect(new Set([mark, ...others]).size).toBe(4);
+    expect(mark).toMatch(/^[\w-]{43}$/);
   });
 });
 

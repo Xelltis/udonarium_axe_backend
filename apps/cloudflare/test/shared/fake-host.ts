@@ -3,6 +3,7 @@ import { encode } from '@msgpack/msgpack';
 import { DEFAULT_TRANSCRIPTION_LANGUAGE, PROTOCOL_VERSION } from '../../contracts/protocol.js';
 import type {
   AssetUploadPolicy,
+  BarredMember,
   ObjectContext,
   PeerRole,
   ServerMessage,
@@ -14,6 +15,7 @@ import type { VoiceAllowance } from '../../src/core/moderation/bans.js';
 import { decodeFrame } from '../../src/core/rooms/codec.js';
 import { RoomEngine } from '../../src/core/rooms/engine.js';
 import type {
+  BarredBook,
   RoleBook,
   RoomEvent,
   RoomFacts,
@@ -176,6 +178,16 @@ export class FakeHost implements RoomHost<FakeConn> {
   };
   /** Those watching as a guest. */
   readonly watchers = new Set<string>();
+
+  /** Those a GM keeps out, the oldest first. */
+  readonly keptOut = new Map<string, { member: BarredMember; mark: string | null }>();
+  readonly barred: BarredBook = {
+    has: (userId) => this.keptOut.has(userId),
+    hasMark: (mark) => [...this.keptOut.values()].some((kept) => kept.mark === mark),
+    list: () => [...this.keptOut.values()].map(({ member }) => member),
+    add: (member, mark) => void this.keptOut.set(member.userId, { member, mark }),
+    remove: (userId) => void this.keptOut.delete(userId),
+  };
 
   sessionSecret(): string | null {
     return SECRET;

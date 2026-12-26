@@ -50,6 +50,18 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 const hmac = (body: string, secret: string): Uint8Array => createHmac('sha256', secret).update(body).digest();
 
 /**
+ * The mark an account (`discord:<ID>`) goes by among those kept out of one room, so that someone kept
+ * out does not come back by deleting their account and logging in anew, under another user id. The
+ * account is not kept for it, nor can it be read back from the mark, and the same account has another
+ * mark in each room, so that the marks of two rooms cannot be matched. The key is made for this alone
+ * from the one that signs tokens: with that changed, the marks made before match nobody.
+ */
+export const roomBarMark = (accountKey: string, roomKey: string, secret: string): string => {
+  const key = base64url(hmac('room-bar', secret));
+  return base64url(hmac(['room-bar', roomKey, accountKey].join('\n'), key));
+};
+
+/**
  * The contents for each kind (aud). The aud is checked too, so that a token of another kind is not
  * taken by mistake.
  */

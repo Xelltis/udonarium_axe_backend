@@ -1,4 +1,4 @@
-import type { AssetUploadPolicy, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
+import type { AssetUploadPolicy, BarredMember, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
 import type { BanList, VoiceAllowance } from '../moderation/bans.js';
 import type { ObjectIndex } from './object-index.js';
 import type { PasswordHash } from './password.js';
@@ -77,6 +77,21 @@ export interface RoleBook {
   setWatching(userId: string, watching: boolean): void;
 }
 
+/**
+ * Those the room's GMs keep from coming back into it, kept with the room and gone with it. Read and
+ * written synchronously, as RoleBook is. How many are kept is for RoomEngine to hold to.
+ */
+export interface BarredBook {
+  has(userId: string): boolean;
+  /** Whether someone is kept out under that mark of their account (roomBarMark). */
+  hasMark(mark: string): boolean;
+  /** Everyone kept out, the oldest first. The marks stay in the book: nobody is told of them. */
+  list(): BarredMember[];
+  /** Adds someone not kept out yet, as the newest, with the mark of their account where there is one. */
+  add(member: BarredMember, mark: string | null): void;
+  remove(userId: string): void;
+}
+
 /** The voice call of a room server that carries one. */
 export interface VoiceRoom {
   /** The room's transcription. Null where this room server cannot transcribe. */
@@ -106,8 +121,8 @@ export interface RoomStore extends ObjectIndex {
 }
 
 /**
- * What the room server hands RoomEngine: connections, seats, the room's row, roles, the store, the
- * clock, the room list and the log.
+ * What the room server hands RoomEngine: connections, seats, the room's row, roles, those kept out, the
+ * store, the clock, the room list and the log.
  * C stands for a connection (a WebSocket in the Cloudflare version).
  */
 export interface RoomHost<C extends object> {
@@ -137,6 +152,7 @@ export interface RoomHost<C extends object> {
   wiping(): boolean;
   store(): RoomStore;
   readonly roles: RoleBook;
+  readonly barred: BarredBook;
   /** The key that checks and makes tokens, or null when login is not set up. */
   sessionSecret(): string | null;
   /** How assets are put, told in welcome. Null when a single PUT can put each kind up to its limit. */
