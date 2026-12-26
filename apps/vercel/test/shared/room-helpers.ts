@@ -1,8 +1,8 @@
 import { encode } from '@msgpack/msgpack';
 import { gzipSync } from 'node:zlib';
 
-import { CHAT_TAB_LIST_IDENTIFIER, PROTOCOL_VERSION } from '../../contracts/protocol.js';
-import type { CreateRoomResponse, ServerMessage } from '../../contracts/protocol.js';
+import { AuthorityEvent, CHAT_TAB_LIST_IDENTIFIER, PROTOCOL_VERSION } from '../../contracts/protocol.js';
+import type { BarredMember, CreateRoomResponse, ServerMessage } from '../../contracts/protocol.js';
 import { decodeFrame } from '../../src/core/rooms/codec.js';
 import { harness } from '../harness.js';
 import type { TestSocket } from './harness-api.js';
@@ -97,6 +97,15 @@ export class Client {
   /** The events of the next data to arrive. */
   async events(): Promise<{ eventName: string; data: unknown; sendFrom: string }[]> {
     return (await this.next('data')).events;
+  }
+
+  /** Those kept out of the room, as the next data to arrive tells a GM of them and of nothing else. */
+  async barredMembers(): Promise<BarredMember[]> {
+    const events = await this.events();
+    if (events.length !== 1 || events[0].eventName !== AuthorityEvent.BARRED_MEMBERS) {
+      throw new Error(`expected ${AuthorityEvent.BARRED_MEMBERS} but got ${JSON.stringify(events)}`);
+    }
+    return (events[0].data as { members: BarredMember[] }).members;
   }
 
   /** Checks that nothing has arrived, by having a marker sent back to itself. */

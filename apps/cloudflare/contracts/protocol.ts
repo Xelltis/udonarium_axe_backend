@@ -15,7 +15,7 @@
  * Raised when an envelope changes shape, or when what the server shows or lets be written changes.
  * The server refuses a hello of another version with protocol-mismatch.
  */
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 
 /**
  * The room server's own peer id. It has a shape that cannot clash with a client's id.
@@ -49,7 +49,7 @@ export interface EventContext {
  * - gm: whoever made the room, and whoever a GM made gm
  * - pl: whoever came in logged in (unless an invite link or a GM changed it)
  * - guest: whoever came in without logging in, as a guest. They can write only their own cursor and
- *   lines in the tabs that guests may also speak in
+ *   lines in the tabs that guests may also speak in, or that name them among their readers
  */
 export const PEER_ROLES = ['gm', 'pl', 'guest'] as const;
 export type PeerRole = (typeof PEER_ROLES)[number];
@@ -390,6 +390,8 @@ export interface SeenMessage {
  *   ACCOUNT_USER_ID_PREFIX) without a token
  * - banned: the operator of the room server banned the sender or the account, at the hello or
  *   while in the room. Do not reconnect
+ * - expelled: a GM had the person leave the room (EXPEL_REQUEST), or, at the hello, keeps them from
+ *   coming back (BARRED_MEMBERS). It is of this room alone, unlike banned. Do not reconnect
  * - room-deleted: the room's GM, or the operator of the room server, deleted the room. The room is
  *   gone, so do not reconnect
  * - idle: no active came for IDLE_SECONDS (the page was left alone), or the hello's idleMs was that
@@ -406,6 +408,7 @@ export const ERROR_CODES = [
   'replaced',
   'unauthorized',
   'banned',
+  'expelled',
   'room-deleted',
   'idle',
 ] as const;
@@ -894,9 +897,21 @@ export const SyncEvent = {
  *   result line to everyone
  * - ROLL_REJECTED (from the server): data is { identifier, reason }. The ROLL_REQUEST was not rolled.
  *   identifier is the identifier of the result line that was asked for
+ * - EXPEL_REQUEST (to the server): data is { peerId, bar }. A GM has someone leave the room: every
+ *   seat of that person is closed with expelled, and the others see them leave as anyone does. With
+ *   bar, someone logged in is also kept from coming back, until a GM lets them in again. Someone not
+ *   logged in is only closed, as they come back under another user id
+ * - EXPEL_REJECTED (from the server): data is { peerId, reason }. The EXPEL_REQUEST was refused. It goes
+ *   to the one who asked alone
+ * - ADMIT_REQUEST (to the server): data is { userId }. A GM lets someone kept out come back, to the
+ *   role the room keeps for them. From anyone else, and for someone not kept out, nothing is done
+ * - BARRED_MEMBERS (from the server): data is { members: BarredMember[] }, everyone kept out, always
+ *   the whole list, the oldest first. It goes to the GMs' seats alone: right after the catalog on
+ *   coming in as a GM, on becoming one, and whenever the list changes. A seat that is no longer a GM's
+ *   is sent an empty one
  *
  * When a client sends one of those that only come from the server (AUTHORITATIVE, WITHDRAW,
- * ROLE_REJECTED and ROLL_REJECTED), the server passes it on to nobody.
+ * ROLE_REJECTED, ROLL_REJECTED, EXPEL_REJECTED and BARRED_MEMBERS), the server passes it on to nobody.
  */
 export const AuthorityEvent = {
   AUTHORITATIVE: 'AUTHORITATIVE_OBJECT',
@@ -905,6 +920,10 @@ export const AuthorityEvent = {
   ROLE_REJECTED: 'ROLE_REJECTED',
   ROLL_REQUEST: 'ROLL_REQUEST',
   ROLL_REJECTED: 'ROLL_REJECTED',
+  EXPEL_REQUEST: 'EXPEL_REQUEST',
+  EXPEL_REJECTED: 'EXPEL_REJECTED',
+  ADMIT_REQUEST: 'ADMIT_REQUEST',
+  BARRED_MEMBERS: 'BARRED_MEMBERS',
 } as const;
 
 /** The events only the server sends. Those that come from a client are not passed on. */
@@ -913,6 +932,8 @@ export const AUTHORITY_ONLY_EVENTS: readonly string[] = [
   AuthorityEvent.WITHDRAW,
   AuthorityEvent.ROLE_REJECTED,
   AuthorityEvent.ROLL_REJECTED,
+  AuthorityEvent.EXPEL_REJECTED,
+  AuthorityEvent.BARRED_MEMBERS,
 ];
 
 /**
@@ -1017,7 +1038,7 @@ export const ACTIVE_REPORT_SECONDS = 5 * 60;
  *
  * - invalid: the request has the wrong form (the form of the result line, the tab it goes in, the
  *   version, the form of suffix, two of its lines with the same identifier, or something too big)
- * - not-allowed: a guest tried to roll in a tab where guests cannot speak
+ * - not-allowed: a guest tried to roll in a tab where it cannot speak
  * - rate-limited: too many were asked for in a short time (MAX_ROLLS_PER_WINDOW)
  * - busy: too many lines are waiting to be rolled in the room
  * - not-a-command: it could not be rolled as a BCDice command (one that shows nothing even when Axe
@@ -1055,6 +1076,35 @@ export const ROLE_REJECT_REASONS = ['not-game-master', 'unknown-peer', 'not-logg
 export type RoleRejectReason = (typeof ROLE_REJECT_REASONS)[number];
 
 /**
+ * Why an EXPEL_REQUEST was refused.
+ *
+ * - not-game-master: whoever asked is not a GM
+ * - unknown-peer: nobody with that peerId is in the room
+ * - game-master: whoever was to leave is a GM, the one who asked included. Someone the room keeps as a
+ *   GM counts as one while they watch as a guest
+ */
+export const EXPEL_REJECT_REASONS = ['not-game-master', 'unknown-peer', 'game-master'] as const;
+export type ExpelRejectReason = (typeof EXPEL_REJECT_REASONS)[number];
+
+/** Someone a GM keeps from coming back into the room. */
+export interface BarredMember {
+  userId: string;
+  /**
+   * The name on their PeerCursor when they were kept out, cut at MAX_BARRED_NAME_LENGTH characters.
+   * Empty when they had none.
+   */
+  name: string;
+  /** When they were kept out (Unix milliseconds). */
+  barredAt: number;
+}
+
+/** How many people one room keeps out. Past it, those kept out the longest are let in again. */
+export const MAX_BARRED_MEMBERS = 200;
+
+/** The longest name kept of someone kept out (in characters). */
+export const MAX_BARRED_NAME_LENGTH = 255;
+
+/**
  * What is not sent to those who must not see it, and what is sent masked. The expected results are in
  * fixtures/visibility.json.
  *
@@ -1082,8 +1132,13 @@ export type RoleRejectReason = (typeof ROLE_REJECT_REASONS)[number];
  * - Secret lines (lines with secret in attributes.tag): to anyone but the sender and GMs, value and
  *   MASKED_CHAT_ATTRIBUTES in attributes are sent empty
  * - Tabs: the lines in a tab are not sent to roles that plCanView and guestCanView do not let see it
- *   (SystemTab goes to everyone)
+ *   (SystemTab goes to everyone), but to those its readers names, whatever their role: user ids with a
+ *   space between each, in attributes. Whispers and secret lines are kept from them as from anyone. The
+ *   tab itself, its readers and its readerNames (the names by user id, as JSON, which the server does
+ *   not read) go to everyone. Only a GM changes plCanView, guestCanView and readers
  * - Reactions (chat-reaction): not sent to anyone the line does not reach
+ * - Clocks (PROGRESS_CLOCK_ALIAS) with masterOnly true in attributes: not sent to anyone but GMs. Only a
+ *   GM sets masterOnly: when anyone else sends it as true, it is put to false and the rest is taken
  *
  * When visibility changes, AUTHORITATIVE_OBJECT is sent to those who can now see a thing, and
  * WITHDRAW_GAME_OBJECT to those who no longer can. Trying to write to something that cannot be seen
@@ -1100,7 +1155,10 @@ export const MASKED_CHAT_ATTRIBUTES = [
   'vnEmote',
 ] as const;
 
-/** The kinds of a chat line and of the tab that lines go in. Guests can speak only in tabs with guestCanSpeak. */
+/**
+ * The kinds of a chat line and of the tab that lines go in. Guests can speak only in tabs with
+ * guestCanSpeak and in those whose readers names them.
+ */
 export const CHAT_MESSAGE_ALIAS = 'chat';
 export const CHAT_TAB_ALIAS = 'chat-tab';
 
@@ -1122,6 +1180,13 @@ export const MAX_REACTION_STAMP_LENGTH = 256;
 export const CHARACTER_ALIAS = 'character';
 export const CARD_STACK_ALIAS = 'card-stack';
 export const STASH_ALIAS = 'board-stash';
+
+/**
+ * The kind of a clock of progress. Of its attributes the server reads masterOnly alone; the rest (name,
+ * segments, filled, color, openToPlayers, announces and order) are passed on as they come, so whether
+ * players may move it (openToPlayers) is for Axe to keep.
+ */
+export const PROGRESS_CLOCK_ALIAS = 'progress-clock';
 
 /** The name of the place (location.name) of something the GM has concealed. */
 export const CONCEALED_PLACE = 'concealed';

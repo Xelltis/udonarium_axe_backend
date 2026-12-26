@@ -472,6 +472,7 @@ describe('changing a role', () => {
     const renewed = await pl.next('asset-token');
     expect(readToken(renewed.assetToken, 'asset', SESSION_SECRET)?.role).toBe('gm');
     expect(renewed.role).toBe('gm');
+    await pl.barredMembers();
 
     // There are two GMs now, so the first GM can step down.
     gm.emit([{ eventName: AuthorityEvent.ROLE_REQUEST, data: { peerId: 'gm', role: 'pl' } }]);
@@ -579,6 +580,7 @@ describe('watching', () => {
 
     for (const seat of [gm, other.client]) {
       expect(await seat.next('asset-token')).toMatchObject({ role: 'guest', keptRole: 'gm' });
+      expect(await seat.barredMembers()).toEqual([]);
     }
     gm.emit(ask('gm', 'gm'));
     expect(await gm.next('asset-token')).toMatchObject({ role: 'gm', keptRole: 'gm' });
@@ -615,6 +617,7 @@ describe('watching', () => {
 
     gm.emit(ask('gm', 'guest'));
     expect((await gm.next('asset-token')).role).toBe('guest');
+    await gm.barredMembers();
     gm.emit(ask('pl', 'gm'));
     expect((await gm.events())[0].data).toEqual({ peerId: 'pl', role: 'gm', reason: 'not-game-master' });
 

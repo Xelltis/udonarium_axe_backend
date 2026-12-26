@@ -9,7 +9,16 @@ import { RoomEngine } from '../core/rooms/engine';
 import type { RoomInit } from '../core/http/backend';
 import { banCache, seatBarredBy } from '../core/moderation/bans';
 import type { Ban, BanList, VoiceAllowance } from '../core/moderation/bans';
-import type { RoleBook, RoomEvent, RoomFacts, RoomHost, RoomStore, Seat, VoiceRoom } from '../core/rooms/host';
+import type {
+  BarredBook,
+  RoleBook,
+  RoomEvent,
+  RoomFacts,
+  RoomHost,
+  RoomStore,
+  Seat,
+  VoiceRoom,
+} from '../core/rooms/host';
 import { MAX_SESSIONS_PER_SEAT, UNSEATED_SESSION_KEEP_MS, answerVoice, refusal } from '../core/voice/proxy';
 import type { PushedTrack, VoiceAnswer, VoiceBook, VoiceCall } from '../core/voice/proxy';
 import { sfuOf } from '../core/voice/sfu';
@@ -69,6 +78,8 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
   private deleting = false;
   /** Whether the table of those watching is made in this room's storage. */
   private watchingReady = false;
+  /** Whether the table of those kept out is made in this room's storage. */
+  private barredReady = false;
   /** Whether the tables of the voice call are made in this room's storage. */
   private voiceReady = false;
   /** What the operator lets the room use of the call, as read from voice_state (null before it is read). */
@@ -631,6 +642,7 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
       this.engine.stopFlushing();
       this.storeCache = null;
       this.watchingReady = false;
+      this.barredReady = false;
       this.voiceReady = false;
       await this.ctx.storage.deleteAll();
       await this.ctx.storage.deleteAlarm();
@@ -740,6 +752,49 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
       this.watchingReady = true;
     }
     return sql;
+  }
+
+  /** Those a GM keeps out. Kept in the barred table, whose rows are in the order they were added. */
+  readonly barred: BarredBook = {
+    has: (userId) =>
+      this.hasBarredTable() &&
+      this.ctx.storage.sql.exec('SELECT 1 FROM barred WHERE user_id = ?', userId).toArray().length > 0,
+    list: () =>
+      this.hasBarredTable()
+        ? this.ctx.storage.sql
+            .exec<{ userId: string; name: string; barredAt: number }>(
+              'SELECT user_id AS userId, name, barred_at AS barredAt FROM barred ORDER BY id'
+            )
+            .toArray()
+        : [],
+    add: ({ userId, name, barredAt }) => {
+      const sql = this.ctx.storage.sql;
+      if (!this.hasBarredTable()) {
+        sql.exec(`CREATE TABLE barred (
+          id INTEGER PRIMARY KEY,
+          user_id TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          barred_at INTEGER NOT NULL
+        )`);
+        this.barredReady = true;
+      }
+      sql.exec('INSERT INTO barred (user_id, name, barred_at) VALUES (?, ?, ?)', userId, name, barredAt);
+    },
+    // Asked only of someone kept out, so the table is there.
+    remove: (userId) => {
+      this.ctx.storage.sql.exec('DELETE FROM barred WHERE user_id = ?', userId);
+    },
+  };
+
+  /**
+   * Whether the room has the table of those kept out. It is made the first time someone is, so that the
+   * rooms that never keep anyone out are not given it by the hellos that ask.
+   */
+  private hasBarredTable(): boolean {
+    this.barredReady ||=
+      this.ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'barred'").toArray()
+        .length > 0;
+    return this.barredReady;
   }
 
   /**

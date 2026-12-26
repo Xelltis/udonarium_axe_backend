@@ -18,11 +18,14 @@ import {
   CONFIG_IDENTIFIER,
   DEFAULT_TRANSCRIPTION_LANGUAGE,
   DICE_BOT_SENDER,
+  MAX_BARRED_MEMBERS,
+  MAX_BARRED_NAME_LENGTH,
   MAX_MEMBERS,
   MAX_ROLL_ALIKE,
   MAX_ROLLS_PER_WINDOW,
   MAX_VERSION_STEP,
   PEER_CURSOR_ALIAS,
+  PROGRESS_CLOCK_ALIAS,
   PROTOCOL_VERSION,
   SERVER_ROLL_FIELD,
   SPEAK_AS_NAME,
@@ -32,8 +35,10 @@ import {
 } from '../../../contracts/protocol.js';
 import type {
   AssetUploadPolicy,
+  BarredMember,
   ErrorCode,
   EventContext,
+  ExpelRejectReason,
   ObjectContext,
   PeerRole,
   RoleRejectReason,
@@ -78,9 +83,11 @@ import {
   TOKEN_GRACE_MS,
 } from './limits.js';
 import {
+  admitRequestSchema,
   catalogSchema,
   clientMessageSchema,
   deleteSchema,
+  expelRequestSchema,
   forgetSchema,
   helloSchema,
   objectContextSchema,
@@ -105,6 +112,7 @@ import {
   isHello,
   isReservedUserId,
   isSamePerson,
+  keepClockOpen,
   keepPlayLimits,
   keepTranscriptionMark,
   mayChangeView,
@@ -135,7 +143,7 @@ import {
   viewFor,
   viewKind,
 } from './visibility.js';
-import type { Lookup, ViewKind, Viewer } from './visibility.js';
+import type { Lookup, View, ViewKind, Viewer } from './visibility.js';
 
 type Reply = (eventName: string, data: unknown) => void;
 
@@ -350,11 +358,11 @@ export class RoomEngine<C extends object> {
   /**
    * Closes the seats the operator's ban covers, with banned, which Axe does not reconnect on: a
    * banned person cannot get a new token, and a banned sender cannot connect again. Returns how many
-   * it closed.
+   * it closed. Those a GM has leave the room (expelMember) are closed the same way, with expelled.
    */
-  expel(barred: (seat: Seat) => boolean): number {
+  expel(barred: (seat: Seat) => boolean, code: 'banned' | 'expelled' = 'banned'): number {
     const seats = this.seats().filter(({ seat }) => barred(seat));
-    for (const { conn } of seats) this.refuse(conn, 'banned');
+    for (const { conn } of seats) this.refuse(conn, code);
     return seats.length;
   }
 
@@ -524,18 +532,26 @@ export class RoomEngine<C extends object> {
    * voiceSpeakAs names, when the seat sees that character whole.
    */
   private speakerOf(seat: Seat): { name: string; imageIdentifier: string } {
-    const cursor = this.store
-      .ownedBy(seat.peerId)
-      .map((identifier) => this.store.get(identifier))
-      .find((context) => context?.aliasName === PEER_CURSOR_ALIAS);
-    const said = (value: unknown) => (typeof value === 'string' ? value : '');
-    const own = { name: said(cursor?.syncData.name), imageIdentifier: said(cursor?.syncData.imageIdentifier) };
-    const character = said(cursor?.syncData.voiceSpeakAs);
+    const said = this.cursorOf(seat);
+    const own = { name: said('name'), imageIdentifier: said('imageIdentifier') };
+    const character = said('voiceSpeakAs');
     if (character === '' || character === SPEAK_AS_NAME) return own;
     if (this.store.lookup(character)?.alias !== 'character' || this.kindOf(character, seat) !== 'full') return own;
     const name = this.dataValueOf(character, ['common', 'name']);
     if (name === null) return own;
     return { name, imageIdentifier: this.dataValueOf(character, ['image', 'imageIdentifier']) ?? '' };
+  }
+
+  /** Reads the texts on a seat's cursor by field. A field is empty where it is no text, or there is no cursor. */
+  private cursorOf(seat: Seat): (field: string) => string {
+    const cursor = this.store
+      .ownedBy(seat.peerId)
+      .map((identifier) => this.store.get(identifier))
+      .find((context) => context?.aliasName === PEER_CURSOR_ALIAS);
+    return (field) => {
+      const value = cursor?.syncData[field];
+      return typeof value === 'string' ? value : '';
+    };
   }
 
   /**
@@ -745,6 +761,9 @@ export class RoomEngine<C extends object> {
     // What the operator lets the room use of the call is read with the bans: the room goes by it
     // before anyone is let in on it, so that a change it did not hear of reaches it here.
     this.allowVoice(bans.voice);
+    // Someone a GM keeps out is turned away before the password or their role is looked at, whoever
+    // it is that claims the user id.
+    if (this.host.barred.has(hello.userId)) return this.refuse(conn, 'expelled');
     if (room.password && !verifyPassword(hello.password ?? '', room.password)) {
       return this.refuse(conn, 'wrong-password');
     }
@@ -956,7 +975,10 @@ export class RoomEngine<C extends object> {
       ...this.uploadPolicy(),
       ...this.voiceFor(seat, true),
     });
-    this.post(conn, { type: 'data', from: AUTHORITY_PEER_ID, events: this.catalogEvents(seat) });
+    // A GM is told whom the room keeps out along with the catalog, even when it is nobody: a page that
+    // got back in may hold an older list.
+    const barred = seat.role === 'gm' ? [this.barredMembers()] : [];
+    this.post(conn, { type: 'data', from: AUTHORITY_PEER_ID, events: [...this.catalogEvents(seat), ...barred] });
     // While someone is in, the room is checked on rather than deleted.
     this.host.occupied(this.nextCheckAt());
     if (previous) return true;
@@ -1139,6 +1161,14 @@ export class RoomEngine<C extends object> {
           if (forAuthority) this.changeRole(data, sender, reply);
           else toAddressee();
           break;
+        case AuthorityEvent.EXPEL_REQUEST:
+          if (forAuthority) this.expelMember(data, sender, reply);
+          else toAddressee();
+          break;
+        case AuthorityEvent.ADMIT_REQUEST:
+          if (forAuthority) this.admitAgain(data, sender);
+          else toAddressee();
+          break;
         case AuthorityEvent.ROLL_REQUEST:
           if (forAuthority) this.requestRoll(data, seat, sender);
           else toAddressee();
@@ -1166,12 +1196,13 @@ export class RoomEngine<C extends object> {
 
   /**
    * Sends each receiver's bundle. For receivers who get the same run of events, it is encoded only
-   * once.
+   * once. A receiver closed meanwhile, by an EXPEL_REQUEST in the same frame, is sent nothing more.
    */
   private deliver(outbox: Map<C, EventContext[]>, fromOf: (conn: C) => string): void {
     const ids = new Map<EventContext, number>();
     const frames = new Map<string, Uint8Array>();
     for (const [conn, events] of outbox) {
+      if (this.refused.has(conn)) continue;
       const from = fromOf(conn);
       const key = `${from}:${events.map((event) => ids.get(event) ?? ids.set(event, ids.size).get(event)).join(',')}`;
       let frame = frames.get(key);
@@ -1275,6 +1306,11 @@ export class RoomEngine<C extends object> {
     }
     if (identifier === CONFIG_IDENTIFIER && seat.role !== 'gm') {
       const kept = keepPlayLimits(context, this.store.get(identifier));
+      corrected ||= kept !== context;
+      context = kept;
+    }
+    if (aliasName === PROGRESS_CLOCK_ALIAS && seat.role !== 'gm') {
+      const kept = keepClockOpen(context);
       corrected ||= kept !== context;
       context = kept;
     }
@@ -1508,15 +1544,18 @@ export class RoomEngine<C extends object> {
   }
 
   /**
-   * What a guest may write: new messages in tabs where guests may speak too (guestCanSpeak), and
-   * rewrites of its own messages. Some messages, such as roll results, have a from that is not the
-   * writer, so a new message may have any from. Of reactions, its own record, as guestMayReact says.
+   * What a guest may write: new messages in tabs where guests may speak too (guestCanSpeak) or that
+   * name it among their readers, and rewrites of its own messages in them. Some messages, such as roll
+   * results, have a from that is not the writer, so a new message may have any from. Of reactions, its
+   * own record, as guestMayReact says.
    */
   private guestMayWrite(context: ObjectContext, seat: Seat): boolean {
     if (context.aliasName === CHAT_REACTION_ALIAS) return this.guestMayReact(context, seat);
     if (context.aliasName !== CHAT_MESSAGE_ALIAS) return false;
     const tab = this.store.get(String(context.syncData.parentIdentifier));
-    if (tab?.aliasName !== CHAT_TAB_ALIAS || attributesOf(tab).guestCanSpeak !== true) return false;
+    if (tab?.aliasName !== CHAT_TAB_ALIAS) return false;
+    const { readers } = describe(tab).view as Extract<View, { kind: 'tab' }>;
+    if (attributesOf(tab).guestCanSpeak !== true && !readers.includes(seat.userId)) return false;
     const stored = this.store.get(context.identifier);
     if (stored === null) return true;
     const { from, originFrom } = attributesOf(stored);
@@ -1958,6 +1997,61 @@ export class RoomEngine<C extends object> {
     this.reseat(target.userId, role, role);
   }
 
+  /**
+   * Has someone leave the room when a GM asks: every seat of theirs is closed, as a ban closes them.
+   * With bar, someone logged in is kept from coming back too (admit), under the name on their cursor,
+   * until a GM lets them in again (admitAgain). Someone not logged in is only closed, as they come back
+   * under another user id. When it refuses, it sends the reason back to the one who asked.
+   *
+   * Nobody whom the room keeps as a GM is made to leave, not even while they watch as a guest.
+   */
+  private expelMember(data: unknown, conn: C, reply: Reply): void {
+    const parsed = safeParse(expelRequestSchema, data);
+    if (!parsed.success) return;
+    const { peerId, bar } = parsed.output;
+    const reject = (reason: ExpelRejectReason) => reply(AuthorityEvent.EXPEL_REJECTED, { peerId, reason });
+    // Read afresh, as for changeRole.
+    if ((this.host.seatOf(conn) as Seat).role !== 'gm') return reject('not-game-master');
+    const target = this.seats().find((other) => other.seat.peerId === peerId)?.seat;
+    if (!target) return reject('unknown-peer');
+    if (this.host.roles.roleOf(target.userId) === 'gm') return reject('game-master');
+
+    const keptOut = bar && target.account;
+    if (keptOut) {
+      const barred = this.host.barred;
+      // The name is read before the seat goes, taking its cursor with it.
+      const name = this.cursorOf(target)('name').slice(0, MAX_BARRED_NAME_LENGTH);
+      barred.add({ userId: target.userId, name, barredAt: Date.now() });
+      for (const { userId } of barred.list().slice(0, -MAX_BARRED_MEMBERS)) barred.remove(userId);
+    }
+    this.expel((seat) => seat.userId === target.userId, 'expelled');
+    if (keptOut) this.tellBarred();
+  }
+
+  /** Lets someone kept out come back when a GM asks. From anyone else, or for someone not kept out, does nothing. */
+  private admitAgain(data: unknown, conn: C): void {
+    const parsed = safeParse(admitRequestSchema, data);
+    if (!parsed.success || (this.host.seatOf(conn) as Seat).role !== 'gm') return;
+    const { userId } = parsed.output;
+    if (!this.host.barred.has(userId)) return;
+    this.host.barred.remove(userId);
+    this.tellBarred();
+  }
+
+  /** Those kept out of the room, as the GMs are told of them. */
+  private barredMembers(members: BarredMember[] = this.host.barred.list()): EventContext {
+    return fromAuthority(AuthorityEvent.BARRED_MEMBERS, { members });
+  }
+
+  /**
+   * Tells every GM in the room who is kept out now. It goes at once rather than with the rest of the
+   * frame being taken in, so that a GM who becomes none later in the frame is not left with the list.
+   */
+  private tellBarred(): void {
+    const frame = encodeFrame({ type: 'data', from: AUTHORITY_PEER_ID, events: [this.barredMembers()] });
+    for (const { conn, seat } of this.seats()) if (seat.role === 'gm') this.sendFrame(conn, frame);
+  }
+
   /** The role the room keeps for a seat logged in, which differs from its own while it watches. */
   private keptRoleOf(seat: Seat): { keptRole?: PeerRole } {
     return seat.keptRole ? { keptRole: seat.keptRole } : {};
@@ -1977,14 +2071,17 @@ export class RoomEngine<C extends object> {
   /**
    * Seats every seat of a user in a role. It rewrites the role on their cursors, raises their versions
    * and sends them out to everyone. What changes view with the role (the faces of face-down cards,
-   * secrets, a tab's messages and so on) is handed to them or taken back.
+   * secrets, a tab's messages and so on) is handed to them or taken back. One who becomes a GM is told
+   * whom the room keeps out, and one who no longer is has that list emptied.
    */
   private reseat(userId: string, role: PeerRole, keptRole?: PeerRole): void {
     const outbox = new Map<C, EventContext[]>();
     const push: Push<C> = (conn, event) => outbox.set(conn, [...(outbox.get(conn) ?? []), event]);
     const updates: EventContext[] = [];
+    const before = new Map<C, PeerRole>();
     for (const { conn, seat: other } of this.seats()) {
       if (other.userId !== userId) continue;
+      before.set(conn, other.role);
       this.host.setSeat(conn, { ...other, role, ...(keptRole ? { keptRole } : {}) });
       // Every object is compared between the old role and the new one.
       for (const identifier of this.store.identifiers()) {
@@ -2021,6 +2118,11 @@ export class RoomEngine<C extends object> {
         ...this.keptRoleOf(other),
         ...this.voiceFor(other, false),
       });
+      const wasGameMaster = before.get(conn) === 'gm';
+      if (wasGameMaster !== (role === 'gm')) {
+        const events = [wasGameMaster ? this.barredMembers([]) : this.barredMembers()];
+        this.post(conn, { type: 'data', from: AUTHORITY_PEER_ID, events });
+      }
       // A guest pushes nothing, so what it pushed as a GM or player is closed.
       if (role === 'guest') this.host.voice()?.silence(other.peerId);
     }

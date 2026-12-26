@@ -1,7 +1,7 @@
 import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AUTHORITY_PEER_ID, SyncEvent } from '../contracts/protocol';
+import { AUTHORITY_PEER_ID, AuthorityEvent, SyncEvent } from '../contracts/protocol';
 import type { RoomDurableObject } from '../src/rooms/room';
 import { LOBBY_NAME } from '../src/rooms/lobby';
 import type { LobbyDurableObject } from '../src/rooms/lobby';
@@ -104,6 +104,37 @@ describe('keeping the room', () => {
 
     expect(before).toBeNull();
     expect(after).toBe(5);
+  });
+
+  it('comes back from hibernation keeping out whom a GM kept out, the oldest first', async () => {
+    const roomKey = await createRoom({}, 'gm');
+    const gm = await join(roomKey, 'gm');
+    const tables = () =>
+      runInDurableObject(stubOf(roomKey), (_instance, state) =>
+        state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name = 'barred'").toArray()
+      );
+    // A room that has kept nobody out is not given the table by the hellos that ask.
+    expect(await tables()).toEqual([]);
+    for (const peerId of ['zoe', 'abe']) {
+      const { client } = await join(roomKey, peerId);
+      gm.client.emit([{ eventName: AuthorityEvent.EXPEL_REQUEST, data: { peerId, bar: true } }]);
+      await client.closed;
+    }
+    expect(await tables()).toHaveLength(1);
+
+    await evictDurableObject(stubOf(roomKey));
+    const back = await connect(roomKey);
+    back.hello('zoe');
+
+    expect((await back.next('error')).code).toBe('expelled');
+    const again = await join(roomKey, 'gm');
+    const member = (name: string) => ({ userId: `user-${name}`, name: '', barredAt: expect.any(Number) });
+    expect(again.catalog.at(-1)?.data).toEqual({ members: [member('zoe'), member('abe')] });
+
+    again.client.emit([{ eventName: AuthorityEvent.ADMIT_REQUEST, data: { userId: 'user-zoe' } }]);
+    expect(await again.client.barredMembers()).toEqual([member('abe')]);
+    await evictDurableObject(stubOf(roomKey));
+    expect((await join(roomKey, 'zoe')).welcome.role).toBe('pl');
   });
 
   it('comes back from hibernation with its members and its state', async () => {

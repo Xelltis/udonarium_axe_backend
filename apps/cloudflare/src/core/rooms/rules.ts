@@ -19,7 +19,7 @@ import type { EventContext, ObjectContext } from '../../../contracts/protocol.js
 import type { Seat } from './host.js';
 import { MAX_VIEW_BYTES, ROLL_TIME_TOLERANCE_MS } from './limits.js';
 import type { StoredEntry } from './object-index.js';
-import { attributesOf } from './objects.js';
+import { attributesOf, withAttributes } from './objects.js';
 import { describe, keeperOf, seesDisclosed } from './visibility.js';
 import type { Lookup, View } from './visibility.js';
 
@@ -107,7 +107,7 @@ export const fitsIndex = (context: ObjectContext): boolean => {
  *   character's hand without an owner is nobody's, so everyone but the GM counts as someone else.
  * - A card in someone else's hand can only be drawn into a hand one keeps, face down unless it was
  *   face up already (in a room where hands are shown to all).
- * - Only the GM can change whether a tab is shown to players and guests.
+ * - Only the GM can change whether a tab is shown to players and guests, and who its readers are.
  * - A message's addressees, and taking secret off it, are for the sender alone (for a roll result,
  *   the one who rolled). Nobody can change the sender.
  */
@@ -136,7 +136,8 @@ export const mayChangeView = (before: View | null, after: View | null, seat: Sea
     }
     case 'tab': {
       const next = after as typeof before;
-      return next.pl === before.pl && next.guest === before.guest;
+      const readersSame = JSON.stringify(before.readers) === JSON.stringify(next.readers);
+      return next.pl === before.pl && next.guest === before.guest && readersSame;
     }
     case 'chat': {
       const next = after as typeof before;
@@ -211,6 +212,14 @@ export const keepPlayLimits = (incoming: ObjectContext, stored: ObjectContext | 
   ]);
   return { ...incoming, syncData: { ...incoming.syncData, attributes } };
 };
+
+/**
+ * Keeps a clock written by someone who is not GM from being kept to the GM (masterOnly), which only the
+ * GM may do: true is put to false. One stored so is not seen by the writer, who cannot write it at all,
+ * so false is what it was. Returns what was written, as it was, when it does not say true.
+ */
+export const keepClockOpen = (incoming: ObjectContext): ObjectContext =>
+  attributesOf(incoming).masterOnly === true ? withAttributes(incoming, { masterOnly: false }) : incoming;
 
 /** The user id a reaction record is for. */
 export const reactorOf = (record: ObjectContext): unknown => record.syncData.userId;

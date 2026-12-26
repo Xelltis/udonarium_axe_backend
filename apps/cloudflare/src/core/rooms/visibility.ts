@@ -3,8 +3,10 @@ import {
   CHARACTER_ALIAS,
   CHARACTER_HAND_MARK,
   CHAT_REACTION_ALIAS,
+  CHAT_TAB_ALIAS,
   CONCEALED_PLACE,
   MASKED_CHAT_ATTRIBUTES,
+  PROGRESS_CLOCK_ALIAS,
   STASH_ALIAS,
 } from '../../../contracts/protocol.js';
 import type { ObjectContext, PeerRole } from '../../../contracts/protocol.js';
@@ -60,14 +62,16 @@ export type View =
   | { kind: 'stash' }
   /** A chat message. Only the addressees and the sender can read a whisper, and only the sender a secret. */
   | { kind: 'chat'; to: string[]; from: string; originFrom: string; secret: boolean }
-  /** A chat tab: whether players and guests may see it. */
-  | { kind: 'tab'; pl: boolean; guest: boolean }
+  /** A chat tab: whether players and guests may see it, and the user ids that may whatever their role. */
+  | { kind: 'tab'; pl: boolean; guest: boolean; readers: string[] }
   /** A data element (a card's face, a note's text and so on). Its name tells where it belongs. */
   | { kind: 'data'; name: string }
   /** A reaction to a message. It is not shown to those who cannot see the message. */
   | { kind: 'reaction'; message: string }
   /** Something only the GM sees: the GM's scenario texts, written to be said in the chat later. */
-  | { kind: 'gmOnly' };
+  | { kind: 'gmOnly' }
+  /** A clock of progress. One with masterOnly is seen by the GM alone. */
+  | { kind: 'clock'; masterOnly: boolean };
 
 /** The part of an index row that the view needs. */
 export interface ViewEntry {
@@ -109,6 +113,9 @@ const CONCEALED_BY_STASH: ReadonlySet<string> = new Set([
 export const MAX_DEPTH = 64;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+/** The user ids in an attribute that holds them with spaces between. None of them is empty. */
+const idsIn = (value: unknown): string[] => text(value).split(/\s+/).filter(Boolean);
 
 /** The name of an object's place (location.name). */
 const placeOf = (attributes: Record<string, unknown>): string =>
@@ -161,13 +168,13 @@ export const describe = (context: ObjectContext): ViewEntry => {
         parent,
         view: {
           kind: 'chat',
-          to: text(attributes.to).trim().split(/\s+/).filter(Boolean),
+          to: idsIn(attributes.to),
           from: text(attributes.from),
           originFrom: text(attributes.originFrom),
           secret: text(attributes.tag).split(/\s+/).includes('secret'),
         },
       };
-    case 'chat-tab': {
+    case CHAT_TAB_ALIAS: {
       const always = context.identifier === SYSTEM_TAB;
       return {
         parent,
@@ -175,6 +182,7 @@ export const describe = (context: ObjectContext): ViewEntry => {
           kind: 'tab',
           pl: always || Boolean(attributes.plCanView),
           guest: always || Boolean(attributes.guestCanView),
+          readers: idsIn(attributes.readers),
         },
       };
     }
@@ -184,30 +192,43 @@ export const describe = (context: ObjectContext): ViewEntry => {
       return { parent, view: { kind: 'reaction', message: text(syncData.messageIdentifier) } };
     case 'scenario-text':
       return { parent, view: { kind: 'gmOnly' } };
+    case PROGRESS_CLOCK_ALIAS:
+      return { parent, view: { kind: 'clock', masterOnly: attributes.masterOnly === true } };
     default:
       return { parent, view: null };
   }
 };
 
 /**
- * The kinds whose view hint protocol 8 or 10 brought in (none was made before), and those whose hint
- * either added concealed to (notes and dice in 8, cards in 10).
+ * The kinds whose view hint protocol 8, 10 or 11 brought in (none was made before), and the field a
+ * later protocol added to the hint of the others: concealed to notes and dice in 8 and to cards in 10,
+ * and readers to tabs in 11.
  */
 const NEW_HINTS: ReadonlySet<string> = new Set([
   ...CONCEALED_BY_PLACE,
   ...CONCEALED_BY_STASH,
   CHARACTER_ALIAS,
   STASH_ALIAS,
+  PROGRESS_CLOCK_ALIAS,
 ]);
-const CONCEALED_HINTS: ReadonlySet<string> = new Set(['text-note', 'dice-symbol', 'card']);
+const ADDED_FIELDS: ReadonlyMap<string, string> = new Map([
+  ['text-note', 'concealed'],
+  ['dice-symbol', 'concealed'],
+  ['card', 'concealed'],
+  [CHAT_TAB_ALIAS, 'readers'],
+]);
 
 /**
- * Whether a stored hint was made before the protocol that brought in its kind's concealing, so has to
- * be made again from the contents: one of the kinds that had none, or a note, die or card without
- * concealed. Left as it is, something concealed before then would reach everyone.
+ * Whether a stored hint was made before the protocol that brought in what it lacks, so has to be made
+ * again from the contents: one of the kinds that had none, or one without the field added since. Left as
+ * it is, something concealed, or a clock kept to the GM, that was stored before then would reach
+ * everyone, and a tab its readers were named in would reach none of them.
  */
-export const outdated = (alias: string, view: View | null): boolean =>
-  view === null ? NEW_HINTS.has(alias) : CONCEALED_HINTS.has(alias) && !('concealed' in view);
+export const outdated = (alias: string, view: View | null): boolean => {
+  if (view === null) return NEW_HINTS.has(alias);
+  const added = ADDED_FIELDS.get(alias);
+  return added !== undefined && !(added in view);
+};
 
 /**
  * What an object follows besides its parent, so that its view is decided again when that one's
@@ -284,6 +305,10 @@ export const seesDisclosed = (view: { mode: string; users: string[]; owner: stri
   return true;
 };
 
+/** Whether the viewer may see what is in the tab: the GM, a role it is shown to, or one of its readers. */
+const seesInTab = (view: { pl: boolean; guest: boolean; readers: string[] }, viewer: Viewer) =>
+  isGameMaster(viewer) || (viewer.role === 'guest' ? view.guest : view.pl) || view.readers.includes(viewer.userId);
+
 /** The object's own view. */
 const ownKind = (view: View | null, viewer: Viewer): ViewKind => {
   if (view?.kind === 'chat') {
@@ -299,7 +324,9 @@ const ownKind = (view: View | null, viewer: Viewer): ViewKind => {
   if (view?.kind === 'die') {
     return view.owner !== '' && view.owner !== viewer.userId && !isGameMaster(viewer) ? 'masked' : 'full';
   }
-  if (view?.kind === 'gmOnly') return isGameMaster(viewer) ? 'full' : 'hidden';
+  if (view?.kind === 'gmOnly' || (view?.kind === 'clock' && view.masterOnly)) {
+    return isGameMaster(viewer) ? 'full' : 'hidden';
+  }
   return 'full';
 };
 
@@ -384,9 +411,7 @@ export const viewKind = (identifier: string, viewer: Viewer, lookup: Lookup, con
     owned ||= owns(view);
     // The path from the root, leaving out the root data element (whose name is the kind of object).
     const path = names.slice(0, -1).reverse();
-    if (view?.kind === 'tab' && !(isGameMaster(viewer) || (viewer.role === 'guest' ? view.guest : view.pl))) {
-      return 'hidden';
-    }
+    if (view?.kind === 'tab' && !seesInTab(view, viewer)) return 'hidden';
     if (view?.kind === 'card' && !seesFace(view, viewer, lookup) && hiddenUnderCard(path)) return 'hidden';
     if (view?.kind === 'die' && ownKind(view, viewer) === 'masked' && hiddenUnderDie(path)) return 'hidden';
     if (view?.kind === 'note' && !seesDisclosed(view, viewer)) kind = stricter(kind, kindUnderNote(path));

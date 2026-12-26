@@ -1,11 +1,12 @@
 import { COME_BACK_CODE, DEFAULT_TRANSCRIPTION_LANGUAGE } from '../../../contracts/protocol.js';
-import type { AssetUploadPolicy, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
+import type { AssetUploadPolicy, BarredMember, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
 import { VOICE_ALLOWED, seatBarredBy } from '../../core/moderation/bans.js';
 import type { Ban, BanList, VoiceAllowance } from '../../core/moderation/bans.js';
 import type { TranscriptionConfig } from '../../core/config/transcription.js';
 import type { VoiceConfig } from '../../core/config/voice.js';
 import { RoomEngine } from '../../core/rooms/engine.js';
 import type {
+  BarredBook,
   RoleBook,
   RoomEvent,
   RoomFacts,
@@ -144,6 +145,8 @@ export class VercelRoom implements RoomHost<Conn> {
     private readonly roleMap: Map<string, PeerRole>,
     private readonly objects: RedisRoomStore | null,
     private readonly watchers = new Set<string>(),
+    /** Those kept out, the oldest first. */
+    private readonly keptOut = new Map<string, BarredMember>(),
     private readonly transcription: KeptTranscription = {
       state: { on: false, tab: '', language: DEFAULT_TRANSCRIPTION_LANGUAGE },
       spentDay: null,
@@ -178,9 +181,10 @@ export class VercelRoom implements RoomHost<Conn> {
     const write = async (ops: Op[]) => {
       if (!(await fencedWrite(deps.redis, keys, lease, ops))) room.stepDown();
     };
-    const [roles, watching, objects, transcription] = await Promise.all([
+    const [roles, watching, barred, objects, transcription] = await Promise.all([
       deps.redis.hGetAll(keys.roles),
       deps.redis.sMembers(keys.watching),
+      deps.redis.hGetAll(keys.barred),
       RedisRoomStore.load(binaryOf(deps.redis), keys, write, deps.tombstoneLimits),
       deps.redis.hGetAll(keys.transcription),
     ]);
@@ -193,6 +197,7 @@ export class VercelRoom implements RoomHost<Conn> {
       new Map(Object.entries(roles) as [string, PeerRole][]),
       objects,
       new Set(watching),
+      barredMembersOf(barred),
       { state: transcriptionStateOf(transcription), spentDay: transcription.spent ?? null }
     );
     room.allowance = meta.voice;
@@ -460,6 +465,21 @@ export class VercelRoom implements RoomHost<Conn> {
     },
   };
 
+  /** Those a GM keeps out. Kept in memory, and written to Redis in the background. */
+  readonly barred: BarredBook = {
+    has: (userId) => this.keptOut.has(userId),
+    list: () => [...this.keptOut.values()],
+    add: (member) => {
+      const { userId, name, barredAt } = member;
+      this.keptOut.set(userId, member);
+      this.persist([{ command: 'HSET', key: this.keys.barred, args: [userId, JSON.stringify({ name, barredAt })] }]);
+    },
+    remove: (userId) => {
+      this.keptOut.delete(userId);
+      this.persist([{ command: 'HDEL', key: this.keys.barred, args: [userId] }]);
+    },
+  };
+
   /** Writes a role, and where the GM changed it, ends any watching in the same write. */
   private setRole(userId: string, role: PeerRole, endWatching = false): void {
     this.roleMap.set(userId, role);
@@ -635,6 +655,15 @@ export class VercelRoom implements RoomHost<Conn> {
   }
 }
 
+/** Those kept out as Redis has them, the oldest first: a hash gives its fields in no order. */
+const barredMembersOf = (barred: Record<string, string>): Map<string, BarredMember> => {
+  const members = Object.entries(barred).map(([userId, value]): BarredMember => ({
+    userId,
+    ...(JSON.parse(value) as Omit<BarredMember, 'userId'>),
+  }));
+  return new Map(members.sort((a, b) => a.barredAt - b.barredAt).map((member) => [member.userId, member]));
+};
+
 /** Deletes everything the room kept from Redis. */
 export const wipeRoom = async (redis: Redis, key: KeyOf, roomKey: string): Promise<void> => {
   const keys = roomKeysOf(key, roomKey);
@@ -645,6 +674,7 @@ export const wipeRoom = async (redis: Redis, key: KeyOf, roomKey: string): Promi
       keys.meta,
       keys.roles,
       keys.watching,
+      keys.barred,
       keys.seats,
       keys.objects,
       keys.tombstones,

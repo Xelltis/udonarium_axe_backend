@@ -82,24 +82,25 @@ const connOf = (id: string): Conn & { closedWith: { code: number; reason: string
   return conn;
 };
 
+/** The hello of `user-<peerId>`, logged in. */
+const helloOf = (peerId: string) =>
+  encode({
+    type: 'hello',
+    protocolVersion: PROTOCOL_VERSION,
+    peerId,
+    userId: `user-${peerId}`,
+    accessToken: signToken<'access'>(
+      { aud: 'access', sub: `discord:${peerId}`, uid: `user-${peerId}`, name: peerId },
+      ACCESS_TOKEN_SECONDS,
+      SECRET
+    ),
+  });
+
 /** Joins the room, once the bans have been read for the hello. */
 const seat = async (room: VercelRoom, peerId: string) => {
   const conn = connOf(peerId);
   room.accept(conn);
-  room.receive(
-    conn,
-    encode({
-      type: 'hello',
-      protocolVersion: PROTOCOL_VERSION,
-      peerId,
-      userId: `user-${peerId}`,
-      accessToken: signToken<'access'>(
-        { aud: 'access', sub: `discord:${peerId}`, uid: `user-${peerId}`, name: peerId },
-        ACCESS_TOKEN_SECONDS,
-        SECRET
-      ),
-    })
-  );
+  room.receive(conn, helloOf(peerId));
   await vi.waitFor(() => expect(conn.seat).not.toBeNull());
   return conn;
 };
@@ -131,6 +132,47 @@ describe('a room held on Vercel', () => {
     const second = await VercelRoom.open(deps, 'room');
     expect(second.roles.isWatching('user-pl')).toBe(true);
     expect(second.roles.isWatching('user-gm')).toBe(false);
+    await second.release();
+  });
+
+  it('keeps whom the GMs keep out in Redis, the oldest first, for whichever instance opens the room next', async () => {
+    const { deps, key } = await roomDepsOf(connection.redis);
+    const first = await VercelRoom.open(deps, 'room');
+    const kept = (name: string, barredAt: number) => ({ userId: `user-${name}`, name, barredAt });
+    first.barred.add(kept('zoe', 1));
+    first.barred.add(kept('mia', 2));
+    first.barred.add(kept('abe', 3));
+    first.barred.remove('user-mia');
+    await first.release();
+
+    const second = await VercelRoom.open(deps, 'room');
+    expect(second.barred.list()).toEqual([kept('zoe', 1), kept('abe', 3)]);
+    expect(second.barred.has('user-zoe')).toBe(true);
+    expect(second.barred.has('user-mia')).toBe(false);
+
+    await second.deleteRoom(null);
+    expect(await connection.redis.exists(roomKeysOf(key, 'room').barred)).toBe(0);
+  });
+
+  it('turns away a hello of someone kept out before the room was opened', async () => {
+    const { deps } = await roomDepsOf(connection.redis);
+    const first = await VercelRoom.open(deps, 'room');
+    const gm = await seat(first, 'gm');
+    const pl = await seat(first, 'pl');
+    first.receive(
+      gm,
+      encode({ type: 'send', events: [{ eventName: 'EXPEL_REQUEST', data: { peerId: 'pl', bar: true } }] })
+    );
+    expect(pl.closedWith).toEqual({ code: 4000, reason: 'expelled' });
+    await first.release();
+
+    const second = await VercelRoom.open(deps, 'room');
+    const back = connOf('pl');
+    second.accept(back);
+    second.receive(back, helloOf('pl'));
+
+    await vi.waitFor(() => expect(back.closedWith).toEqual({ code: 4000, reason: 'expelled' }));
+    expect(back.seat).toBeNull();
     await second.release();
   });
 
