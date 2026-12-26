@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import events from '../../contracts/fixtures/events.json' with { type: 'json' };
 import { AUTHORITY_PEER_ID, AuthorityEvent, CLOSE_CODE, SyncEvent } from '../../contracts/protocol.js';
-import { accessTokenFor } from './helpers.js';
+import { signToken } from '../../src/core/auth/tokens.js';
+import { SESSION_SECRET, accessTokenFor } from './helpers.js';
 import { connect, contextOf, createRoom, join } from './room-helpers.js';
 import type { Client } from './room-helpers.js';
 
@@ -209,6 +210,42 @@ describe('keeping someone out', () => {
     expect(again.catalog[1].data).toEqual({ members: kept });
     const visitor = await join(roomKey, 'visitor');
     expect(visitor.catalog.map((event) => event.eventName)).toEqual([SyncEvent.CATALOG]);
+  });
+});
+
+describe('keeping out someone who makes their account anew', () => {
+  /** What a hello of `user-<name>` carries, logged in with the Discord account of that id. */
+  const as = (name: string, discordId: string) => ({
+    userId: `user-${name}`,
+    accessToken: signToken<'access'>(
+      { aud: 'access', sub: `discord:${discordId}`, uid: `user-${name}`, name },
+      60,
+      SESSION_SECRET
+    ),
+  });
+  const DISCORD_ID = '123456789012345678';
+
+  it('knows them by their Discord account under another user id, in this room alone, until they are let in', async () => {
+    const { roomKey, gm } = await table();
+    const first = await join(roomKey, 'kai', as('kai', DISCORD_ID));
+    await gm.next('join');
+    gm.emit(expel('kai', true));
+    await expectExpelled(first.client);
+    await gm.next('leave');
+    // Nobody is told how the account is known.
+    expect(await gm.barredMembers()).toEqual([{ userId: 'user-kai', name: '', barredAt: expect.any(Number) }]);
+
+    expect(await refusedHello(roomKey, 'new', as('new', DISCORD_ID))).toBe('expelled');
+    const other = await join(roomKey, 'other', as('other', '876543210987654321'));
+    expect(other.welcome.role).toBe('pl');
+    await gm.next('join');
+    const elsewhere = await createRoom();
+    expect((await join(elsewhere, 'new', as('new', DISCORD_ID))).welcome.role).toBe('pl');
+
+    gm.emit(admit('user-kai'));
+
+    expect(await gm.barredMembers()).toEqual([]);
+    expect((await join(roomKey, 'new', as('new', DISCORD_ID))).welcome.role).toBe('pl');
   });
 });
 

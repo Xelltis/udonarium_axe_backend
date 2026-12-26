@@ -1,5 +1,5 @@
 import { COME_BACK_CODE, DEFAULT_TRANSCRIPTION_LANGUAGE } from '../../../contracts/protocol.js';
-import type { AssetUploadPolicy, BarredMember, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
+import type { AssetUploadPolicy, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
 import { VOICE_ALLOWED, seatBarredBy } from '../../core/moderation/bans.js';
 import type { Ban, BanList, VoiceAllowance } from '../../core/moderation/bans.js';
 import type { TranscriptionConfig } from '../../core/config/transcription.js';
@@ -114,6 +114,13 @@ interface KeptTranscription {
   spentDay: string | null;
 }
 
+/** Someone a GM keeps out, as kept under their user id: with the mark of their account (roomBarMark). */
+interface KeptOut {
+  name: string;
+  barredAt: number;
+  mark: string | null;
+}
+
 /**
  * One room. While this instance is the room's owner (holds the lease), it keeps the room's state in
  * memory and leaves relaying and syncing to RoomEngine. The counterpart of the Cloudflare version's
@@ -145,8 +152,8 @@ export class VercelRoom implements RoomHost<Conn> {
     private readonly roleMap: Map<string, PeerRole>,
     private readonly objects: RedisRoomStore | null,
     private readonly watchers = new Set<string>(),
-    /** Those kept out, the oldest first. */
-    private readonly keptOut = new Map<string, BarredMember>(),
+    /** Those kept out by user id, the oldest first. */
+    private readonly keptOut = new Map<string, KeptOut>(),
     private readonly transcription: KeptTranscription = {
       state: { on: false, tab: '', language: DEFAULT_TRANSCRIPTION_LANGUAGE },
       spentDay: null,
@@ -197,7 +204,7 @@ export class VercelRoom implements RoomHost<Conn> {
       new Map(Object.entries(roles) as [string, PeerRole][]),
       objects,
       new Set(watching),
-      barredMembersOf(barred),
+      keptOutOf(barred),
       { state: transcriptionStateOf(transcription), spentDay: transcription.spent ?? null }
     );
     room.allowance = meta.voice;
@@ -468,11 +475,12 @@ export class VercelRoom implements RoomHost<Conn> {
   /** Those a GM keeps out. Kept in memory, and written to Redis in the background. */
   readonly barred: BarredBook = {
     has: (userId) => this.keptOut.has(userId),
-    list: () => [...this.keptOut.values()],
-    add: (member) => {
-      const { userId, name, barredAt } = member;
-      this.keptOut.set(userId, member);
-      this.persist([{ command: 'HSET', key: this.keys.barred, args: [userId, JSON.stringify({ name, barredAt })] }]);
+    hasMark: (mark) => [...this.keptOut.values()].some((kept) => kept.mark === mark),
+    list: () => Array.from(this.keptOut, ([userId, { name, barredAt }]) => ({ userId, name, barredAt })),
+    add: ({ userId, name, barredAt }, mark) => {
+      const kept: KeptOut = { name, barredAt, mark };
+      this.keptOut.set(userId, kept);
+      this.persist([{ command: 'HSET', key: this.keys.barred, args: [userId, JSON.stringify(kept)] }]);
     },
     remove: (userId) => {
       this.keptOut.delete(userId);
@@ -656,13 +664,12 @@ export class VercelRoom implements RoomHost<Conn> {
 }
 
 /** Those kept out as Redis has them, the oldest first: a hash gives its fields in no order. */
-const barredMembersOf = (barred: Record<string, string>): Map<string, BarredMember> => {
-  const members = Object.entries(barred).map(([userId, value]): BarredMember => ({
-    userId,
-    ...(JSON.parse(value) as Omit<BarredMember, 'userId'>),
-  }));
-  return new Map(members.sort((a, b) => a.barredAt - b.barredAt).map((member) => [member.userId, member]));
-};
+const keptOutOf = (barred: Record<string, string>): Map<string, KeptOut> =>
+  new Map(
+    Object.entries(barred)
+      .map(([userId, value]): [string, KeptOut] => [userId, JSON.parse(value) as KeptOut])
+      .sort(([, a], [, b]) => a.barredAt - b.barredAt)
+  );
 
 /** Deletes everything the room kept from Redis. */
 export const wipeRoom = async (redis: Redis, key: KeyOf, roomKey: string): Promise<void> => {

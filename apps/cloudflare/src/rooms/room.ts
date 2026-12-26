@@ -759,6 +759,9 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
     has: (userId) =>
       this.hasBarredTable() &&
       this.ctx.storage.sql.exec('SELECT 1 FROM barred WHERE user_id = ?', userId).toArray().length > 0,
+    hasMark: (mark) =>
+      this.hasBarredTable() &&
+      this.ctx.storage.sql.exec('SELECT 1 FROM barred WHERE mark = ?', mark).toArray().length > 0,
     list: () =>
       this.hasBarredTable()
         ? this.ctx.storage.sql
@@ -767,18 +770,19 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
             )
             .toArray()
         : [],
-    add: ({ userId, name, barredAt }) => {
+    add: ({ userId, name, barredAt }, mark) => {
       const sql = this.ctx.storage.sql;
       if (!this.hasBarredTable()) {
         sql.exec(`CREATE TABLE barred (
           id INTEGER PRIMARY KEY,
           user_id TEXT NOT NULL UNIQUE,
           name TEXT NOT NULL,
-          barred_at INTEGER NOT NULL
+          barred_at INTEGER NOT NULL,
+          mark TEXT
         )`);
         this.barredReady = true;
       }
-      sql.exec('INSERT INTO barred (user_id, name, barred_at) VALUES (?, ?, ?)', userId, name, barredAt);
+      sql.exec('INSERT INTO barred (user_id, name, barred_at, mark) VALUES (?, ?, ?, ?)', userId, name, barredAt, mark);
     },
     // Asked only of someone kept out, so the table is there.
     remove: (userId) => {

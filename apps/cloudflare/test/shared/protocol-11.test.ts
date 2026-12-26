@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   AUTHORITY_PEER_ID,
@@ -289,7 +289,9 @@ describe('a GM having someone leave', () => {
 
   it('lets in again the one kept out the longest once there are too many', () => {
     const t = room();
-    for (let i = 0; i < MAX_BARRED_MEMBERS; i++) t.host.barred.add({ userId: `old-${i}`, name: '', barredAt: i });
+    for (let i = 0; i < MAX_BARRED_MEMBERS; i++) {
+      t.host.barred.add({ userId: `old-${i}`, name: '', barredAt: i }, `mark-${i}`);
+    }
 
     t.host.emit(t.gm, [expel('alice', true)]);
 
@@ -298,5 +300,16 @@ describe('a GM having someone leave', () => {
     expect(kept[0]).toBe('old-1');
     expect(kept.at(-1)).toBe('user-alice');
     expect(barredIn(t.gm).at(-1)).toHaveLength(MAX_BARRED_MEMBERS);
+    // The mark of their account goes with them.
+    expect([t.host.barred.hasMark('mark-0'), t.host.barred.hasMark('mark-1')]).toEqual([false, true]);
+  });
+
+  it('goes by the user id alone once login is taken away, there being nothing to make a mark with', () => {
+    const t = room();
+    vi.spyOn(t.host, 'sessionSecret').mockReturnValue(null);
+
+    t.host.emit(t.gm, [expel('alice', true)]);
+
+    expect([...t.host.keptOut.values()]).toMatchObject([{ member: { userId: 'user-alice' }, mark: null }]);
   });
 });

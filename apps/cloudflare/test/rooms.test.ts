@@ -5,12 +5,12 @@ import { AUTHORITY_PEER_ID, AuthorityEvent, SyncEvent } from '../contracts/proto
 import type { RoomDurableObject } from '../src/rooms/room';
 import { LOBBY_NAME } from '../src/rooms/lobby';
 import type { LobbyDurableObject } from '../src/rooms/lobby';
-import { ACCESS_TOKEN_SECONDS } from '../src/core/auth/tokens';
+import { ACCESS_TOKEN_SECONDS, signToken } from '../src/core/auth/tokens';
 import { IDLE_MS, OCCUPIED_CHECK_MS, TOKEN_GRACE_MS } from '../src/core/rooms/limits';
 import { CHUNK_BYTES, RoomStore } from '../src/rooms/store';
 import { writeLegacyRoom } from './rows/legacy';
 import { connect, contextOf, createRoom, eventually, join, listRooms, refusalOf } from './shared/room-helpers';
-import { accessTokenFor } from './shared/helpers';
+import { SESSION_SECRET, accessTokenFor } from './shared/helpers';
 import { stubOf } from './cf-helpers';
 
 afterEach(() => {
@@ -115,18 +115,37 @@ describe('keeping the room', () => {
       );
     // A room that has kept nobody out is not given the table by the hellos that ask.
     expect(await tables()).toEqual([]);
+    const discordId = '123456789012345678';
+    const accountOf = (uid: string) => ({
+      userId: uid,
+      accessToken: signToken<'access'>(
+        { aud: 'access', sub: `discord:${discordId}`, uid, name: uid },
+        ACCESS_TOKEN_SECONDS,
+        SESSION_SECRET
+      ),
+    });
     for (const peerId of ['zoe', 'abe']) {
-      const { client } = await join(roomKey, peerId);
+      const { client } = await join(roomKey, peerId, peerId === 'zoe' ? accountOf('user-zoe') : {});
       gm.client.emit([{ eventName: AuthorityEvent.EXPEL_REQUEST, data: { peerId, bar: true } }]);
       await client.closed;
     }
     expect(await tables()).toHaveLength(1);
+    const kept = await runInDurableObject(stubOf(roomKey), (_instance, state) =>
+      state.storage.sql.exec('SELECT * FROM barred').toArray()
+    );
+    expect(kept).toHaveLength(2);
+    for (const row of kept) expect(row.mark).toMatch(/^[\w-]{43}$/);
+    expect(JSON.stringify(kept)).not.toMatch(new RegExp(`discord|${discordId}`));
 
     await evictDurableObject(stubOf(roomKey));
     const back = await connect(roomKey);
     back.hello('zoe');
 
     expect((await back.next('error')).code).toBe('expelled');
+    // So is their Discord account, under the user id it has once it is made anew.
+    const anew = await connect(roomKey);
+    anew.hello('anew', accountOf('user-anew'));
+    expect((await anew.next('error')).code).toBe('expelled');
     const again = await join(roomKey, 'gm');
     const member = (name: string) => ({ userId: `user-${name}`, name: '', barredAt: expect.any(Number) });
     expect(again.catalog.at(-1)?.data).toEqual({ members: [member('zoe'), member('abe')] });
@@ -134,7 +153,7 @@ describe('keeping the room', () => {
     again.client.emit([{ eventName: AuthorityEvent.ADMIT_REQUEST, data: { userId: 'user-zoe' } }]);
     expect(await again.client.barredMembers()).toEqual([member('abe')]);
     await evictDurableObject(stubOf(roomKey));
-    expect((await join(roomKey, 'zoe')).welcome.role).toBe('pl');
+    expect((await join(roomKey, 'anew', accountOf('user-anew'))).welcome.role).toBe('pl');
   });
 
   it('comes back from hibernation with its members and its state', async () => {

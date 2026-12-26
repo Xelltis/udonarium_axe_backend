@@ -15,7 +15,8 @@ import type { StoreKeys } from './store.js';
 //                        stopped, missing until it hears otherwise). Those two are written by the owner.
 //   r:<key>:roles  HASH  user id → role (for each person who has come in logged in).
 //   r:<key>:watching SET user ids of those logged in who watch as a guest, keeping their role.
-//   r:<key>:barred HASH  user id → JSON of { name, barredAt }, for each person the GMs keep out.
+//   r:<key>:barred HASH  user id → JSON of { name, barredAt, mark }, for each person the GMs keep out. The
+//                        mark tells their account (roomBarMark), or is null.
 //   r:<key>:seats  HASH  connection id → JSON of the seat (who is in now, so that the server can ask
 //                        whether they may store assets).
 //   r:<key>:voice:sessions HASH session id → JSON of the seat that made it (peerId, userId, at).

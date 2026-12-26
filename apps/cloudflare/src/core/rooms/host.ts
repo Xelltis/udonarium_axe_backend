@@ -83,10 +83,12 @@ export interface RoleBook {
  */
 export interface BarredBook {
   has(userId: string): boolean;
-  /** Everyone kept out, the oldest first. */
+  /** Whether someone is kept out under that mark of their account (roomBarMark). */
+  hasMark(mark: string): boolean;
+  /** Everyone kept out, the oldest first. The marks stay in the book: nobody is told of them. */
   list(): BarredMember[];
-  /** Adds someone not kept out yet, as the newest. */
-  add(member: BarredMember): void;
+  /** Adds someone not kept out yet, as the newest, with the mark of their account where there is one. */
+  add(member: BarredMember, mark: string | null): void;
   remove(userId: string): void;
 }
 

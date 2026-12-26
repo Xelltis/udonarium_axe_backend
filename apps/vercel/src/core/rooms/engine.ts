@@ -49,7 +49,14 @@ import type {
   TranscriptionStop,
   VoiceWelcome,
 } from '../../../contracts/protocol.js';
-import { ASSET_TOKEN_SECONDS, INVITE_SECONDS, VOICE_TOKEN_SECONDS, readToken, signToken } from '../auth/tokens.js';
+import {
+  ASSET_TOKEN_SECONDS,
+  INVITE_SECONDS,
+  VOICE_TOKEN_SECONDS,
+  readToken,
+  roomBarMark,
+  signToken,
+} from '../auth/tokens.js';
 import {
   deletesRecord,
   isRecordKind,
@@ -804,6 +811,10 @@ export class RoomEngine<C extends object> {
       const claims = secret ? readToken(hello.accessToken, 'access', secret) : null;
       if (!secret || !claims || claims.uid !== hello.userId) return this.refuse(conn, 'unauthorized');
       if (bans.accountBan(claims.sub)) return this.refuse(conn, 'banned');
+      // Someone a GM keeps out is known by their account too, which may have been made anew since.
+      if (this.host.barred.hasMark(roomBarMark(claims.sub, room.roomKey, secret))) {
+        return this.refuse(conn, 'expelled');
+      }
       const { role, known } = this.roleOf(hello.userId, hello.invite ?? null, room.roomKey, secret);
       // Someone who stepped out to watch comes in watching, keeping their role to come back to.
       seat.role = known && this.host.roles.isWatching(hello.userId) ? 'guest' : role;
@@ -2000,8 +2011,10 @@ export class RoomEngine<C extends object> {
   /**
    * Has someone leave the room when a GM asks: every seat of theirs is closed, as a ban closes them.
    * With bar, someone logged in is kept from coming back too (admit), under the name on their cursor,
-   * until a GM lets them in again (admitAgain). Someone not logged in is only closed, as they come back
-   * under another user id. When it refuses, it sends the reason back to the one who asked.
+   * until a GM lets them in again (admitAgain): by their user id, and by a mark of their account
+   * (roomBarMark), since an account deleted and made anew has another user id. Someone not logged in is
+   * only closed, as they come back under another user id. When it refuses, it sends the reason back to
+   * the one who asked.
    *
    * Nobody whom the room keeps as a GM is made to leave, not even while they watch as a guest.
    */
@@ -2021,7 +2034,10 @@ export class RoomEngine<C extends object> {
       const barred = this.host.barred;
       // The name is read before the seat goes, taking its cursor with it.
       const name = this.cursorOf(target)('name').slice(0, MAX_BARRED_NAME_LENGTH);
-      barred.add({ userId: target.userId, name, barredAt: Date.now() });
+      // A seat logged in has its account. The mark is left out once login is taken away.
+      const secret = this.host.sessionSecret();
+      const mark = secret ? roomBarMark(target.accountKey as string, target.roomKey, secret) : null;
+      barred.add({ userId: target.userId, name, barredAt: Date.now() }, mark);
       for (const { userId } of barred.list().slice(0, -MAX_BARRED_MEMBERS)) barred.remove(userId);
     }
     this.expel((seat) => seat.userId === target.userId, 'expelled');

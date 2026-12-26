@@ -180,11 +180,12 @@ export class FakeHost implements RoomHost<FakeConn> {
   readonly watchers = new Set<string>();
 
   /** Those a GM keeps out, the oldest first. */
-  readonly keptOut = new Map<string, BarredMember>();
+  readonly keptOut = new Map<string, { member: BarredMember; mark: string | null }>();
   readonly barred: BarredBook = {
     has: (userId) => this.keptOut.has(userId),
-    list: () => [...this.keptOut.values()],
-    add: (member) => void this.keptOut.set(member.userId, member),
+    hasMark: (mark) => [...this.keptOut.values()].some((kept) => kept.mark === mark),
+    list: () => [...this.keptOut.values()].map(({ member }) => member),
+    add: (member, mark) => void this.keptOut.set(member.userId, { member, mark }),
     remove: (userId) => void this.keptOut.delete(userId),
   };
 
