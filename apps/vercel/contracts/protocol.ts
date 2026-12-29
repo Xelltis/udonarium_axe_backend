@@ -1451,8 +1451,8 @@ export const CHARACTER_HAND_MARK = '@';
  *   themselves where isNpc is not true, may not change isNpc, and may delete only a character of
  *   their own or nobody's without isNpc
  * - _guestReactions: guests may make their own CHAT_REACTION_ALIAS records
- * - _boardByMaster, _plMakesNothing, _safetySignal, _yokiLink and _extensions: kept for the GM alone, and
- *   not read otherwise
+ * - _boardByMaster, _plMakesNothing, _safetySignal and _yokiLink: kept for the GM alone, and not read
+ *   otherwise
  */
 export const CONFIG_IDENTIFIER = 'Config';
 export const CONFIG_ALIAS = 'config';
@@ -1463,7 +1463,6 @@ export const PLAY_LIMIT_ATTRIBUTES = [
   '_guestReactions',
   '_safetySignal',
   '_yokiLink',
-  '_extensions',
 ] as const;
 
 /**
