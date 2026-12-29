@@ -22,6 +22,7 @@ import {
   PROTOCOL_VERSION,
   ROLE_REJECT_REASONS,
   ROLL_REJECT_REASONS,
+  SAFETY_SIGNALS,
   SyncEvent,
   TRANSCRIPTION_FIELD,
   TRANSCRIPTION_LANGUAGE,
@@ -119,6 +120,40 @@ describe('the event contract', () => {
   it('takes the requests to have someone leave and to let them in again', () => {
     expect(safeParse(expelRequestSchema, events.expelRequest).success).toBe(true);
     expect(safeParse(admitRequestSchema, events.admitRequest).success).toBe(true);
+  });
+});
+
+describe('the contract of the events between seats', () => {
+  type Relay = Omit<(typeof events.relays.cases)[number], 'to'> & { to: string | null; without?: string[] };
+  const { seats: viewers, objects, cases } = events.relays;
+
+  it('names every safety signal', () => {
+    expect(events.safetySignals).toEqual([...SAFETY_SIGNALS]);
+  });
+
+  it.each(cases as Relay[])('$eventName: $name', ({ by, to, eventName, data, reaches, sendFrom, without = [] }) => {
+    const host = new FakeHost();
+    const seats = Object.fromEntries(
+      Object.entries(viewers).map(([name, { role, userId }]) => [
+        name,
+        host.join(name, role as protocol.PeerRole, userId),
+      ])
+    );
+    host.emit(
+      seats.gm,
+      objects.map((object) => ({ eventName: SyncEvent.UPDATE, data: object }))
+    );
+    for (const name of without) host.engine.closed(seats[name]);
+    for (const conn of Object.values(seats)) conn.received.length = 0;
+
+    host.emit(seats[by], [{ eventName, data }], to ?? undefined);
+
+    const heard = Object.entries(seats).filter(([, conn]) => conn.received.length > 0);
+    expect(heard.map(([name]) => name).sort()).toEqual([...reaches].sort());
+    const from = sendFrom === 'by' ? by : sendFrom;
+    for (const [, conn] of heard) {
+      expect(conn.received).toEqual([{ type: 'data', from, events: [{ eventName, data, sendFrom: from }] }]);
+    }
   });
 });
 

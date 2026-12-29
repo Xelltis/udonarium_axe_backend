@@ -6,12 +6,14 @@ import {
   CHAT_TAB_ALIAS,
   CONFIG_ALIAS,
   DICE_BOT_SENDER,
+  HANDOUT_ROLE_ALIAS,
   MAX_REACTION_STAMPS,
   MAX_REACTION_STAMP_LENGTH,
   PEER_ID_USER_DIGEST_LENGTH,
   PLAY_LIMIT_ATTRIBUTES,
   ROOM_PEER_ID_PATTERN,
   SERVER_ROLL_FIELD,
+  STAGE_PLAN_ALIAS,
   TRANSCRIPTION_FIELD,
   toBase62,
 } from '../../../contracts/protocol.js';
@@ -177,8 +179,8 @@ export interface PlayLimits {
   guestReactions: boolean;
 }
 
-/** Whether a setting's value is empty: missing, or written off as ''. */
-const unset = (value: unknown) => value === undefined || value === '';
+/** Whether a setting's value is empty: missing (null, as MessagePack has it), or written off as ''. */
+const unset = (value: unknown) => value === undefined || value === null || value === '';
 
 /** The room settings in Config. All are off without one. */
 export const playLimitsOf = (config: ObjectContext | null): PlayLimits => {
@@ -195,8 +197,8 @@ export const holdsPlayLimits = (config: ObjectContext): boolean =>
 
 /**
  * Puts back, in Config written by someone who is not GM, the settings only the GM may change: each
- * one that differs from the stored one takes the stored value (or goes, when none is stored). Missing
- * and '' count as the same. Returns what was written, as it was, when nothing differs.
+ * one that differs from the stored one takes the stored value (or goes, when none is stored). Missing,
+ * null and '' count as the same. Returns what was written, as it was, when nothing differs.
  */
 export const keepPlayLimits = (incoming: ObjectContext, stored: ObjectContext | null): ObjectContext => {
   const kept = stored ? attributesOf(stored) : {};
@@ -220,6 +222,31 @@ export const keepPlayLimits = (incoming: ObjectContext, stored: ObjectContext | 
  */
 export const keepClockOpen = (incoming: ObjectContext): ObjectContext =>
   attributesOf(incoming).masterOnly === true ? withAttributes(incoming, { masterOnly: false }) : incoming;
+
+/** The fields of the dates asked for that only whoever asked and the GM may change. */
+const POLL_FIELDS = ['settled', 'starter'] as const;
+
+/**
+ * Puts back, in the dates for the next session written by someone who is not GM, the date settled on and
+ * who asked, unless the writer is the one who asked. Who asked is guarded too, or anyone could make
+ * themselves that and then settle on a date. Returns what was written, as it was, when neither differs,
+ * and for a new one.
+ */
+export const keepPollSettled = (
+  incoming: ObjectContext,
+  stored: ObjectContext | null,
+  userId: string
+): ObjectContext => {
+  if (stored === null) return incoming;
+  const kept = attributesOf(stored);
+  const sent = attributesOf(incoming);
+  if (kept.starter === userId || POLL_FIELDS.every((field) => sent[field] === kept[field])) return incoming;
+  return withAttributes(incoming, Object.fromEntries(POLL_FIELDS.map((field) => [field, kept[field]])));
+};
+
+/** The user ids an answer to the dates names: that of the one written, and that of the one stored before it. */
+export const answerersOf = (...answers: (ObjectContext | null)[]): unknown[] =>
+  answers.flatMap((answer) => (answer === null ? [] : [attributesOf(answer).userId]));
 
 /** The user id a reaction record is for. */
 export const reactorOf = (record: ObjectContext): unknown => record.syncData.userId;
@@ -270,10 +297,15 @@ export const mayRemovePiece = (piece: Piece, userId: string): boolean =>
 
 /**
  * The kinds of object only the GM writes: the GM's scenes and scenario texts, prepared before the
- * session. Anyone else's write of one, a delete included, is refused, even of a scene everyone is
- * handed for a switch to put on.
+ * session, the roles of a scenario, and the steps a session is run through. Anyone else's write of one,
+ * a delete included, is refused, even of a scene everyone is handed for a switch to put on.
  */
-export const GAME_MASTER_KINDS: ReadonlySet<string> = new Set(['board-scene', 'scenario-text']);
+export const GAME_MASTER_KINDS: ReadonlySet<string> = new Set([
+  'board-scene',
+  'scenario-text',
+  HANDOUT_ROLE_ALIAS,
+  STAGE_PLAN_ALIAS,
+]);
 
 /**
  * The attributes that may not be rewritten in a message with a result the server rolled (besides
