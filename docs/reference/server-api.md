@@ -21,9 +21,10 @@
 | `POST`               | `/v1/rooms/:roomKey/assets/:sha256/uploads`          | 置き場所へ直接上げる先を受け取る（Vercel版だけ）                                    |
 | `POST`               | `/v1/rooms/:roomKey/assets/:sha256/uploads/complete` | 直接上げ終えたことを知らせる（Vercel版だけ）                                        |
 | `POST`               | `/v1/rooms/:roomKey/reports`                         | 運営する人に通報する（部屋の席ならだれでも）                                        |
+| `POST`               | `/v1/rooms/:roomKey/push/:token/stop`                | 置き卓の通知を止める（→ [通知を止める](#post-v1-rooms-roomkey-push-token-stop)）    |
 | `POST`・`PUT`・`GET` | `/v1/rooms/:roomKey/voice/…`                         | 通話でSFUへ頼むことを取り次ぐ（→ [通話](#通話)）                                    |
 | `POST`               | `/v1/rooms/:roomKey/voice/speech`                    | 文字起こしのために、区切った声を送る（→ [文字起こしの声](#文字起こしの声)）         |
-| `GET`                | `/v1/auth/config`                                    | ログインに使える提供元（`{"providers":["discord"]}`）                               |
+| `GET`                | `/v1/auth/config`                                    | ログインに使える提供元（`{"providers":["discord"]}`）。置き卓を使えるときは、残す日数も（`"keptRooms":{"days":30}`） |
 | `GET`                | `/v1/login/discord`                                  | ログインを始める（ページとして開く）                                                |
 | `GET`                | `/v1/login/discord/callback`                         | Discordから戻ってくる（Discordのアプリに登録するURL）                               |
 | `POST`               | `/v1/auth/token`                                     | ログインのコードかリフレッシュトークンを、トークンの組に替える                      |
@@ -64,6 +65,7 @@ Content-Type: application/json
 | ---------- | ------ | ---------------------------------------- |
 | `name`     | 文字列 | 部屋の名前。1〜255文字                   |
 | `password` | 文字列 | 省けば、パスワードの無い部屋。64文字まで |
+| `kept`     | 真偽値 | `true`なら置き卓にする（→ [置き卓](/server/configuration#置き卓)） |
 
 `201`で次を返します。
 
@@ -79,6 +81,7 @@ Content-Type: application/json
 | `400` | `{"error":"invalid-request"}`   | 本文がJSONでない、名前やパスワードの形が違う           |
 | `401` | `{"error":"login-required"}`    | アクセストークンが無いか、無効か、期限切れ             |
 | `403` | `{"error":"banned"}`            | 運営する人が、そのDiscordのアカウントか送信元をBANした |
+| `409` | `{"error":"kept-rooms-full"}`   | 置き卓の数が、サーバー全体か、そのアカウントの上限に達している。置き卓を使えないサーバーに`kept`を付けて頼んだときも |
 | `429` | `{"error":"rate-limited"}`      | 送信元から部屋を作る・入る・削除する回数が上限を超えた |
 | `503` | `{"error":"login-unavailable"}` | この部屋のサーバーにログインが置かれていない           |
 
@@ -99,7 +102,8 @@ Content-Type: application/json
 ```
 
 新しく作られた順に、1000件まで返します。
-`members`はいま入っている人数です。誰もいない部屋も、消えるまでは一覧に出ます。
+`members`はいま入っている人数です。2つ目の画面にしているスマホは数えません。誰もいない部屋も、消えるまでは一覧に出ます。
+置き卓には`"kept": true`が付きます。
 部屋のサーバーが落ちて、出ていく知らせが無いまま接続が切れたときは、見回りで数え直します（Cloudflare版は1時間ごと、Vercel版は30秒ごと）。
 
 アクセストークンを付けて取ると、その人がGMの部屋に`"deletable": true`が付きます。
@@ -386,6 +390,19 @@ Authorization: Bearer <アセットのトークン>
 - こうすると、片方から通報を送り続けても、もう一方の通報は半分まで残ります。同じ側の中では、多く送った人の通報から消えます。
 - BANされたアカウントのトークンには`403 banned`を返します。
 
+## 置き卓の通知
+
+### `POST /v1/rooms/:roomKey/push/:token/stop`
+
+その宛先への通知を止めます。
+URLは通知の中に入っていて（`stop`）、通知の「この部屋の通知を止める」を押したときに、ページを開かずにブラウザが呼びます。
+`:token`は、宛先ごとに違う43文字の乱数です。ほかのトークンは要りません。
+
+いつも`204`を返します。止める宛先が無いときや、部屋が無いときも同じです。
+URLの形が違えば`400 invalid-id`、回数（`READ_LIMITER`）を超えれば`429 rate-limited`を返します。
+
+通知を頼むのは、部屋に入ったあとのWebSocketです（→ [部屋のプロトコル](https://github.com/Xelltis/udonarium_axe_backend/blob/main/development/protocol.md#push)）。
+
 ## 通話
 
 通話のある部屋のサーバー（→ [設定項目](/server/configuration#通話)）は、`/v1/rooms/:roomKey/voice/`の下で、Axeが通話のためにCloudflare RealtimeのSFUへ頼むことを取り次ぎます。
@@ -615,6 +632,7 @@ Axeはログインした人のカーソルにアカウントの名前とアバ�
 | 409  | `last-passkey`              | 管理画面で、最後のパスキーを消そうとした                                                                                                                                                                           |
 | 409  | `too-many-passkeys`         | 管理画面で、11個目のパスキーを登録しようとした                                                                                                                                                                     |
 | 409  | `transcription-off`         | 文字起こしが切れているのに、文字起こしの声を送った                                                                                                                                                                 |
+| 409  | `kept-rooms-full`           | 置き卓の数が上限に達している。置き卓を使えないサーバーに、置き卓を頼んだ（→ [置き卓](/server/configuration#置き卓)）                                                                                               |
 | 409  | `too-many-tracks`           | 通話で、1つの席が上げたまま閉じていない声が16本を超える                                                                                                                                                            |
 | 411  | `length-required`           | `PUT`に`Content-Length`がない                                                                                                                                                                                      |
 | 412  | `precondition-failed`       | `GET`の`If-Match`か`If-Unmodified-Since`に合わない                                                                                                                                                                 |

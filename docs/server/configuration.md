@@ -14,6 +14,12 @@
 | `ROOM_RETENTION_HOURS`          |      | `24`   | 最後の1人が抜けてから部屋を消すまでの時間（1以上の整数）                                                            |
 | `ADMIN_CONTACT_URL`             |      | —      | BANや緊急停止で断った人に見せる問い合わせ先（`https://`のページか`mailto:`）                                        |
 | `ROOM_STORAGE_LIMIT_MB`         |      | —      | 1つの部屋に置ける画像と音声の合計（MB）。入れなければ、合計の上限は無い                                             |
+| `KEPT_ROOM_DAYS`                |      | —      | 置き卓を、最後の1人が抜けてから残す日数。入れなければ置き卓は無い（→ [置き卓](#置き卓)）                             |
+| `KEPT_ROOM_LIMIT`               |      | `50`   | サーバー全体で同時に置ける置き卓の数                                                                                |
+| `KEPT_ROOMS_PER_ACCOUNT`        |      | `3`    | 1つのアカウントが同時に置ける置き卓の数                                                                             |
+| `VAPID_PUBLIC_KEY`              |      | —      | 置き卓の通知を送る鍵の、公開鍵。入れなければ通知は無い（→ [置き卓の通知](#置き卓の通知)）                           |
+| `VAPID_PRIVATE_KEY`             |      | —      | 同じ鍵の、秘密鍵                                                                                                    |
+| `VAPID_SUBJECT`                 |      | —      | 通知を届けるサービスから運営する人への連絡先（`mailto:`か`https://`）                                               |
 | `ADMIN_DISCORD_IDS`             |      | —      | 管理画面（`/admin`）に入れる運営する人のDiscordのユーザーID。カンマ区切り。入れなければ管理画面は無い               |
 | `ADMIN_PASSKEY_RESET`           |      | —      | パスキーをすべて失くした運営する人のDiscordのユーザーID。入れたあいだだけ、新しいパスキーを登録できる               |
 | `ADMIN_WEBHOOK_URL`             |      | —      | 運営する人への知らせを送るDiscordのWebhookのURL。入れなければ知らせは送らない                                       |
@@ -103,6 +109,50 @@ GB（10億バイト）で書き、`0.5`のように小数も書けます。
 部屋から最後の1人が抜けて、この時間が過ぎると、部屋とその画像と音声を消します（→ [部屋が消えるとき](/server/#部屋が消えるとき)）。
 Cloudflare版の既定値の`24`は、`wrangler.jsonc`の`vars`に書いてあります。この行を消すと、`/v1/`の下がすべて`500 config-invalid`になるので、変えるときも消さずに値だけを書き換えます。
 
+### 置き卓
+
+置き卓は、何日もかけて遊ぶための部屋です。
+ふつうの部屋は最後の1人が抜けてから`ROOM_RETENTION_HOURS`で消えますが、置き卓は`KEPT_ROOM_DAYS`に書いた日数のあいだ残ります。
+だれかが入るたびに、日数は数え直します。画像と音声も、同じ長さで残ります。
+
+`KEPT_ROOM_DAYS`を入れると、Axeで部屋を作るときに置き卓を選べるようになります（Axe v1.98.0から）。
+入れなければ、これまでと同じに動きます。
+
+- `KEPT_ROOM_DAYS`は1〜3650の整数です（例：`30`）。
+- `KEPT_ROOM_LIMIT`と`KEPT_ROOMS_PER_ACCOUNT`は1以上の整数です。どちらかの数に達すると、新しい置き卓は作れません（`409 kept-rooms-full`）。置き卓が消えるか、GMか運営する人が削除すると、また作れます。
+- 形が違うと、設定の誤りとして、部屋のサーバーのすべてのリクエストに`500 config-invalid`を返します。
+
+残る日数が長いぶん、置き場所を使います。
+入れる前に、[置き卓の費用](/operate/costs#置き卓と通知)を見て、数と`ROOM_STORAGE_LIMIT_MB`を決めてください。
+
+日数を変えると、いまある置き卓にも新しい日数が効きます。
+やめるときは`KEPT_ROOM_DAYS`を外します。新しい置き卓は作れなくなり、いまある置き卓は、作ったときの日数のあいだ残ってから消えます。
+すぐに消すときは、管理画面の部屋の一覧で「置き卓」の列に「はい」と出ている部屋を選んで削除します（→ [部屋](/operate/admin#部屋)）。
+
+### 置き卓の通知
+
+置き卓では、Axeのページを閉じている人のブラウザに通知を送れます。
+自分の手番が来た、秘話が届いた、名前を呼ばれた、投票や点呼が始まった、の4つです。GMには、決めた時間を過ぎた手番も知らせます。
+通知が届くのは、Discordでログインし、Axeでその部屋の通知を入れた人だけです。部屋に入っているあいだは送りません。
+
+使うには、`KEPT_ROOM_DAYS`に加えて、`VAPID_`で始まる3つをそろえて入れます。
+一部だけだと、設定の誤りとして、部屋のサーバーのすべてのリクエストに`500 config-invalid`を返します。
+
+1. 手元のターミナルで鍵を作ります。Node.jsが要ります。
+
+   ```sh
+   npx web-push generate-vapid-keys
+   ```
+
+2. **Public Key**に出た値を`VAPID_PUBLIC_KEY`に、**Private Key**に出た値を`VAPID_PRIVATE_KEY`に入れます。秘密鍵は、ほかの人に見せないでください。
+3. `VAPID_SUBJECT`に、連絡の取れる先を書きます（例：`mailto:admin@example.com`）。通知を届けるサービス（GoogleやAppleなど）が、困ったときに連絡する先です。参加者には見えません。
+4. デプロイし直します。Cloudflare版では[値の置き場所](#値の置き場所)のとおりWorkerのシークレットに、Vercel版では[値を変える](#値を変える)のとおり種類を**Secret**にして入れます。
+
+鍵を作り直すと、それまでに通知を入れた人には届かなくなります。その人が次に部屋へ入ったときに、Axeが新しい鍵で頼み直します。
+通知だけをやめるときは、3つとも外します。
+
+Vercel版では、部屋にだれもいないあいだ、時間で送る通知（時間を過ぎた手番と、あとでまとめて送る分）が遅れます（→ [通知の遅れを縮める](#通知の遅れを縮める-任意)）。
+
 ### 通話
 
 部屋の中で声で話せるようにする設定です。
@@ -169,7 +219,7 @@ Cloudflare版の設定は、2つの場所に分かれています。
 | 設定                                                                                                                                                                                                                                                                                                                                              | 置き場所                 | 変えかた                                         |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------ |
 | `ACCESS_CONTROL_ALLOW_ORIGIN`、`ROOM_RETENTION_HOURS`                                                                                                                                                                                                                                                                                             | `wrangler.jsonc`の`vars` | 複製したリポジトリの`wrangler.jsonc`を書き換える |
-| `DISCORD_CLIENT_ID`、`DISCORD_CLIENT_SECRET`、`SESSION_SECRET`、`ADMIN_DISCORD_IDS`、`ADMIN_PASSKEY_RESET`、`ADMIN_WEBHOOK_URL`、`ADMIN_STORAGE_ALERT_GB`、`ROOM_STORAGE_LIMIT_MB`、`ADMIN_CONTACT_URL`、`REALTIME_SFU_APP_ID`、`REALTIME_SFU_APP_SECRET`、`REALTIME_TURN_KEY_ID`、`REALTIME_TURN_KEY_API_TOKEN`、`TRANSCRIPTION_MINUTES_PER_DAY` | Workerのシークレット     | Cloudflareのダッシュボードで書き換える           |
+| `DISCORD_CLIENT_ID`、`DISCORD_CLIENT_SECRET`、`SESSION_SECRET`、`ADMIN_DISCORD_IDS`、`ADMIN_PASSKEY_RESET`、`ADMIN_WEBHOOK_URL`、`ADMIN_STORAGE_ALERT_GB`、`ROOM_STORAGE_LIMIT_MB`、`KEPT_ROOM_DAYS`、`KEPT_ROOM_LIMIT`、`KEPT_ROOMS_PER_ACCOUNT`、`VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY`、`VAPID_SUBJECT`、`ADMIN_CONTACT_URL`、`REALTIME_SFU_APP_ID`、`REALTIME_SFU_APP_SECRET`、`REALTIME_TURN_KEY_ID`、`REALTIME_TURN_KEY_API_TOKEN`、`TRANSCRIPTION_MINUTES_PER_DAY` | Workerのシークレット     | Cloudflareのダッシュボードで書き換える           |
 
 `wrangler.jsonc`に書いた値は、デプロイのたびにWorkerの設定を上書きします。
 Deployボタンで置いたときは、複製したリポジトリに変更が入るたびにデプロイし直すので、`ACCESS_CONTROL_ALLOW_ORIGIN`は`wrangler.jsonc`の側で書き換えます（→ [Cloudflareに置く](/server/cloudflare#_10-originの設定を確かめる)）。
@@ -257,7 +307,7 @@ Vercelのプロジェクトの**Environment Variables**で足したり変えた�
 | `BLOB_READ_WRITE_TOKEN` |  ※   | —      | 同じストアの鍵。Vercelの外で動かすときは、こちらを入れる                                                                  |
 | `ROOM_SOCKET_SECONDS`   |      | `280`  | 部屋のWebSocketを、部屋のサーバーから閉じてつなぎ直してもらうまでの秒数（60以上）                                         |
 | `REDIS_KEY_PREFIX`      |      | `axe:` | Redisのキーの頭。1つのRedisを、別のデプロイと分けて使うときに替える                                                       |
-| `CRON_SECRET`           |      | —      | 掃除（`/internal/sweep`）を呼べる鍵。入れると、Vercel Cronのほかからは呼べなくなる。入れないときは、掃除は12時間に1回まで |
+| `CRON_SECRET`           |      | —      | 掃除（`/internal/sweep`）と通知（`/internal/notices`）を呼べる鍵。入れると、Vercel Cronのほかからは呼べなくなる。入れないときは、掃除は12時間に1回まで |
 | `BLOB_LOCAL_DIR`        |      | —      | 手元で試すときに、画像と音声をこのディレクトリに置く。Vercelの上では使えない                                              |
 | `WORKERS_AI_ACCOUNT_ID` |      | —      | 文字起こしでWorkers AIを使うCloudflareのアカウントのID（→ [文字起こし](#文字起こし)）                                     |
 | `WORKERS_AI_API_TOKEN`  |      | —      | 同じアカウントのWorkers AIを使えるAPIトークン                                                                             |
@@ -288,6 +338,26 @@ Vercelは、Functionの最大実行時間（無料のプランは300秒）でWeb
 1. `SESSION_SECRET`と同じ方法で、乱数を作ります（→ [Vercelに置く](/server/vercel#_5-session-secret-を作る)）。`SESSION_SECRET`とは別のものにします。
 2. 左のサイドバーの**Environment Variables**で、**Name**を`CRON_SECRET`、**Value**を作った乱数にし、種類を**Secret**にして**Save**を押します。
 3. 上の[値を変える](#値を変える)のとおりデプロイし直します。
+
+### 通知の遅れを縮める（任意）
+
+Vercel版は、部屋にだれもいないあいだ、その部屋のために動くものがありません。
+そのため、時間で送る[置き卓の通知](#置き卓の通知)は、だれかが部屋の一覧を開いたり部屋に入ったりしたときか、1日1回のVercel Cronのときに送ります。
+手番や秘話のように、部屋にいる人が起こした通知は、すぐに届きます。
+
+遅れを縮めるには、`https://<部屋のサーバー>/internal/notices`を、外の定期実行のサービスから1分ごとなどに`GET`で呼びます。
+先に、上の[掃除の鍵を入れる](#掃除の鍵を入れる-任意)のとおり`CRON_SECRET`を入れ、呼ぶときに`Authorization: Bearer <CRON_SECRETの値>`のヘッダーを付けます。
+鍵を入れていないときは、だれでも呼べるので、50秒に1回までです。それより早く呼ばれると`429`を返します。
+
+Vercelの有料のプラン（Pro）なら、`vercel.json`の`crons`に次の1つを足しても、1分ごとに呼べます。
+
+```json
+{ "path": "/internal/notices", "schedule": "* * * * *" }
+```
+
+無料のプラン（Hobby）のVercel Cronは1日1回までで、これを足すとデプロイに失敗します。
+また、`vercel.json`を書き換えると、[更新のワークフロー](/operate/update#pull-requestになるとき)が毎回Pull Requestで止まります。
+1分ごとに呼ぶと、1か月に約4万3千回のFunctionの呼び出しと、同じ数ほどのRedisのコマンドを使います。
 
 ### SkyWayのトークン発行と一緒に置く
 
