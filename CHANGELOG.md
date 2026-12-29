@@ -1,3 +1,9 @@
+## [1.12.1](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.12.0...v1.12.1) (2026-12-29)
+
+### Bug Fixes
+
+* **deps:** bump hono, @hono/node-server and @vercel/functions ([4ca1950](https://github.com/Xelltis/udonarium_axe_backend/commit/4ca1950261ef9fe70eb72f9a10b5e262ed96b117))
+
 # [1.12.0](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.11.0...v1.12.0) (2026-12-29)
 
 ### Bug Fixes
