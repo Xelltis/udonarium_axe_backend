@@ -8,6 +8,10 @@ import type { TranscriptionConfig } from '../../core/config/transcription.js';
 import type { VoiceConfig } from '../../core/config/voice.js';
 import { RoomEngine } from '../../core/rooms/engine.js';
 import type { HandheldBook, ShownCode } from '../../core/rooms/handheld.js';
+import type { PushAddress, PushBook, PushRoom } from '../../core/rooms/notices.js';
+import type { PushKeys } from '../../core/config/push.js';
+import { sendPush, stopUrlOf } from '../../core/push/web-push.js';
+import type { PushPost } from '../../core/push/web-push.js';
 import type {
   BarredBook,
   RoleBook,
@@ -24,7 +28,7 @@ import { binaryOf } from '../redis.js';
 import type { KeyOf, Redis } from '../redis.js';
 import { fencedWrite } from './fence.js';
 import type { Op } from './fence.js';
-import { expiryKeyOf, readRoomMeta, roomKeysOf } from './keys.js';
+import { expiryKeyOf, readRoomMeta, roomKeysOf, tellingKeyOf } from './keys.js';
 import type { RoomKeys, RoomMeta } from './keys.js';
 import { RedisRoomStore } from './store.js';
 import type { SpeechControl } from './relay.js';
@@ -90,6 +94,8 @@ export interface RoomDeps {
   retentionSeconds: number;
   /** The rooms kept for play over days. Null when the room server keeps no more of them. */
   kept: KeptRoomsConfig | null;
+  /** The keys notices of those rooms are sent with, and how. Null when none are sent. */
+  push: { keys: PushKeys; post: PushPost } | null;
   /** The secret that tokens are checked with. Null when login is turned off for the room. */
   sessionSecret: (roomKey: string) => string | null;
   /** How assets are stored, as told in welcome. Null when one PUT can store up to the limit for each kind. */
@@ -161,6 +167,8 @@ export class VercelRoom implements RoomHost<Conn> {
     private readonly keptOut = new Map<string, KeptOut>(),
     /** The codes that let phones in. */
     private readonly codes = new Map<string, ShownCode>(),
+    /** The addresses people are told of the room at while their page is closed, by token. */
+    private readonly addresses = new Map<string, PushAddress>(),
     private readonly transcription: KeptTranscription = {
       state: { on: false, tab: '', language: DEFAULT_TRANSCRIPTION_LANGUAGE },
       spentDay: null,
@@ -195,11 +203,12 @@ export class VercelRoom implements RoomHost<Conn> {
     const write = async (ops: Op[]) => {
       if (!(await fencedWrite(deps.redis, keys, lease, ops))) room.stepDown();
     };
-    const [roles, watching, barred, handheld, objects, transcription] = await Promise.all([
+    const [roles, watching, barred, handheld, push, objects, transcription] = await Promise.all([
       deps.redis.hGetAll(keys.roles),
       deps.redis.sMembers(keys.watching),
       deps.redis.hGetAll(keys.barred),
       deps.redis.hGetAll(keys.handheld),
+      deps.redis.hGetAll(keys.push),
       RedisRoomStore.load(binaryOf(deps.redis), keys, write, deps.tombstoneLimits),
       deps.redis.hGetAll(keys.transcription),
     ]);
@@ -214,6 +223,7 @@ export class VercelRoom implements RoomHost<Conn> {
       new Set(watching),
       keptOutOf(barred),
       new Map(Object.entries(handheld).map(([code, shown]) => [code, JSON.parse(shown) as ShownCode])),
+      new Map(Object.entries(push).map(([token, address]) => [token, JSON.parse(address) as PushAddress])),
       { state: transcriptionStateOf(transcription), spentDay: transcription.spent ?? null }
     );
     room.allowance = meta.voice;
@@ -260,6 +270,7 @@ export class VercelRoom implements RoomHost<Conn> {
     if (!this.meta || this.released) return;
     this.engine.expireSeats();
     this.engine.dropStrayCursors();
+    this.engine.notices.tellDue();
     if (this.engine.seats().length > 0) this.persist([this.expiry()]);
     this.lobbyChanged(this.roomKey);
     this.dropLostInstances().catch((err: unknown) => console.error('Could not look for lost instances:', err));
@@ -555,6 +566,56 @@ export class VercelRoom implements RoomHost<Conn> {
     return made && { days: this.deps.kept?.days ?? made.days };
   }
 
+  /** The addresses, kept in memory and written to Redis in the background. */
+  private readonly pushBook: PushBook = {
+    list: () => [...this.addresses.values()],
+    put: (address) => {
+      this.addresses.set(address.token, address);
+      this.persist([{ command: 'HSET', key: this.keys.push, args: [address.token, JSON.stringify(address)] }]);
+    },
+    remove: (token) => {
+      this.addresses.delete(token);
+      this.persist([{ command: 'HDEL', key: this.keys.push, args: [token] }]);
+    },
+    late: () => (this.meta as RoomMeta).pushLate,
+    setLate: (turnStart) => {
+      (this.meta as RoomMeta).pushLate = turnStart;
+      this.persist([{ command: 'HSET', key: this.keys.meta, args: ['pushLate', turnStart] }]);
+    },
+  };
+
+  /** Made once, as it is asked for with every line said. Undefined before it is. */
+  private pushRoom: PushRoom | null | undefined;
+
+  private pushRoomOf(): PushRoom | null {
+    const { meta, roomKey } = this;
+    const push = this.deps.push;
+    if (!meta?.kept || !push) return null;
+    return {
+      key: push.keys.publicKey,
+      roomKey,
+      roomName: meta.name,
+      book: this.pushBook,
+      stopUrl: (token) => stopUrlOf(meta.host, roomKey, token),
+      send: (address, text) => sendPush(address, text, push.keys, push.post),
+    };
+  }
+
+  push(): PushRoom | null {
+    if (this.pushRoom === undefined) this.pushRoom = this.pushRoomOf();
+    return this.meta && !this.deleting ? this.pushRoom : null;
+  }
+
+  /** Written down for when nobody is in the room. The owner itself looks every ROOM_TICK_MS. */
+  tellAt(at: number | null): void {
+    const key = tellingKeyOf(this.deps.key);
+    this.persist([
+      at === null
+        ? { command: 'ZREM', key, args: [this.roomKey] }
+        : { command: 'ZADD', key, args: [String(at), this.roomKey] },
+    ]);
+  }
+
   /** Sets the time to delete the room to one retention period from now. */
   private expiry(): Op {
     const kept = this.kept();
@@ -716,6 +777,7 @@ export const wipeRoom = async (redis: Redis, key: KeyOf, roomKey: string): Promi
       keys.watching,
       keys.barred,
       keys.handheld,
+      keys.push,
       keys.seats,
       keys.objects,
       keys.tombstones,
@@ -728,5 +790,6 @@ export const wipeRoom = async (redis: Redis, key: KeyOf, roomKey: string): Promi
       ...chunked.map(keys.chunks),
     ])
     .zRem(expiryKeyOf(key), roomKey)
+    .zRem(tellingKeyOf(key), roomKey)
     .exec();
 };

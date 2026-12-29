@@ -51,7 +51,7 @@ describe('GET /v1/auth/config', () => {
     const on = await callApi('/v1/auth/config');
     const off = await withoutLogin(new Request(`${BACKEND}/v1/auth/config`, { headers: { Origin: ORIGIN } }));
 
-    expect(await on.json()).toEqual({ providers: ['discord'] });
+    expect(await on.json()).toEqual({ providers: ['discord'], keptRooms: { days: 30 } });
     expect(on.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
     expect(await off.json()).toEqual({ providers: [] });
   });

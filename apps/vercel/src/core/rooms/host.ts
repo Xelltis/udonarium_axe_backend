@@ -8,6 +8,7 @@ import type {
 } from '../../../contracts/protocol.js';
 import type { BanList, VoiceAllowance } from '../moderation/bans.js';
 import type { HandheldBook } from './handheld.js';
+import type { PushRoom } from './notices.js';
 import type { ObjectIndex } from './object-index.js';
 import type { PasswordHash } from './password.js';
 
@@ -179,6 +180,16 @@ export interface RoomHost<C extends object> {
   assetUploadPolicy(): AssetUploadPolicy | null;
   /** For a room kept for play over days, how long it stays, told in welcome. Null for any other. */
   kept(): KeptRooms | null;
+  /**
+   * How people are told of the room while their page is closed: only in one kept for play over days, on a
+   * room server given the keys to send notices with. Asked with every line said, so it is held ready.
+   */
+  push(): PushRoom | null;
+  /**
+   * When something is next to be told that way (Unix milliseconds), whether or not anyone is in the room
+   * then, or null when nothing is. RoomEngine's tellDue is to be called then.
+   */
+  tellAt(at: number | null): void;
   /** Someone came in. A check comes by nextCheckAt. */
   occupied(nextCheckAt: number): void;
   /**

@@ -1,3 +1,4 @@
+import { createECDH } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,16 @@ const unset = Object.fromEntries(
     ),
   ].map(([, name]) => [name, ''])
 );
+
+/** Keys to send notices with, made up for this run. Node leaves out the zero bytes a private key may begin with. */
+const pair = createECDH('prime256v1');
+const vapid = {
+  VAPID_PUBLIC_KEY: pair.generateKeys().toString('base64url'),
+  VAPID_PRIVATE_KEY: Buffer.concat([Buffer.alloc(32), pair.getPrivateKey()])
+    .subarray(-32)
+    .toString('base64url'),
+  VAPID_SUBJECT: 'mailto:operator@backend.example',
+};
 
 export default defineConfig({
   plugins: [
@@ -45,6 +56,7 @@ export default defineConfig({
           // The files share one room list, so there is a place for every room their tests keep.
           KEPT_ROOM_DAYS: '30',
           KEPT_ROOM_LIMIT: '1000',
+          ...vapid,
         },
         // The tests use smaller limits, to see a 429 within a few requests.
         ratelimits: {

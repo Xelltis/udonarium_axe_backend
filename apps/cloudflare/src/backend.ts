@@ -92,6 +92,9 @@ export const cloudflareBackend = (env: Env, waitUntil: (work: Promise<unknown>) 
       canDiscard: (roomKey, userId, assetId) => room(roomKey).canDiscard(userId, assetId),
       connect: (request, roomKey) => room(roomKey).fetch(request),
       seats: (roomKey) => room(roomKey).seats(),
+      stopPush: async (roomKey, token) => {
+        await room(roomKey).stopPush(token);
+      },
       expel: async (roomKey, ban) => {
         await room(roomKey).expel(ban);
       },

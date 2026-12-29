@@ -120,6 +120,22 @@ roomRoutes.delete('/:roomKey', async (c) => {
   return c.body(null, 204);
 });
 
+/** What the URL a notice is stopped at ends in: 32 random bytes in base64url. */
+const PUSH_TOKEN = /^[\w-]{43}$/;
+
+/**
+ * Has a browser told of the room no more: the stop of a PushNotice, which only that browser was sent. It
+ * is asked for by the browser itself with no page open, so it takes no other token, and it answers the
+ * same whether or not there was anything to stop.
+ */
+roomRoutes.post('/:roomKey/push/:token/stop', async (c) => {
+  const { roomKey, token } = c.req.param();
+  if (!ROOM_KEY.test(roomKey) || !PUSH_TOKEN.test(token)) return fail(c, 400, 'invalid-id');
+  if (!(await c.var.backend.limit(c.req.raw, 'read'))) return fail(c, 429, 'rate-limited');
+  await c.var.backend.rooms.stopPush(roomKey, token);
+  return c.body(null, 204);
+});
+
 /** Room assets. When the room key is in the wrong form, there is no need to ask the room server. */
 roomRoutes.get('/:roomKey/assets', (c) =>
   ROOM_KEY.test(c.req.param('roomKey')) ? listRoomAssets(c) : fail(c, 400, 'invalid-id')

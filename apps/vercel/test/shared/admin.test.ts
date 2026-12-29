@@ -715,6 +715,7 @@ describe('reading the bans as they stand', () => {
         contactUrl: null,
         roomRetentionSeconds: 3600,
         kept: null,
+        push: null,
         voice: null,
         transcription: null,
       });
@@ -777,6 +778,7 @@ const dashboardOn = (backend: ServerBackend) => {
       contactUrl: null,
       roomRetentionSeconds: 3600,
       kept: null,
+      push: null,
       voice: null,
       transcription: null,
     });

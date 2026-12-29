@@ -111,6 +111,7 @@ import {
   rollRequestSchema,
 } from './messages.js';
 import type { TranscriptionRequest } from './messages.js';
+import { Notices } from './notices.js';
 import type { StoredEntry } from './object-index.js';
 import { attributesOf, withAttributes } from './objects.js';
 import { verifyPassword } from './password.js';
@@ -271,7 +272,26 @@ export class RoomEngine<C extends object> {
   /** The room settings in Config, read when first needed and again each time Config is written. */
   private limits: PlayLimits | null = null;
 
-  constructor(private readonly host: RoomHost<C>) {}
+  /** Tells those whose page is closed of what concerns them, in a room kept for play over days. */
+  readonly notices: Notices;
+
+  constructor(private readonly host: RoomHost<C>) {
+    this.notices = new Notices({
+      push: () => host.push(),
+      store: () => host.store(),
+      seated: () => this.seats().map(({ seat }) => seat),
+      roleOf: (userId) => (host.roles.isWatching(userId) ? 'guest' : (host.roles.roleOf(userId) ?? 'guest')),
+      nameOf: (userId) =>
+        this.seats()
+          .filter(({ seat }) => seat.userId === userId)
+          .map(({ seat }) => this.cursorOf(seat)('name'))
+          .find((name) => name !== '') ?? '',
+      valueOf: (owner, path) => this.dataValueOf(owner, path),
+      bans: () => host.bans(),
+      defer: (work) => host.defer(work),
+      tellAt: (at) => host.tellAt(at),
+    });
+  }
 
   private get playLimits(): PlayLimits {
     this.limits ??= playLimitsOf(this.store.get(CONFIG_IDENTIFIER));
@@ -368,7 +388,8 @@ export class RoomEngine<C extends object> {
     for (const [peerId, kept] of this.keptFromDeleting) {
       if (kept.until <= now) this.keptFromDeleting.delete(peerId);
     }
-    for (const [userId, until] of this.signalled) if (until <= now) this.signalled.delete(userId);
+    // Each signal set the timer anew for the last of them, so by now all may give another.
+    this.signalled.clear();
     this.keepAwake();
   };
 
@@ -382,11 +403,16 @@ export class RoomEngine<C extends object> {
    * Closes the seats the operator's ban covers, with banned, which Axe does not reconnect on: a
    * banned person cannot get a new token, and a banned sender cannot connect again. Returns how many
    * it closed. Those a GM has leave the room (expelMember) are closed the same way, with expelled, and
-   * the phones whose code is let go of (letGo) with handheld-gone.
+   * the phones whose code is let go of (letGo) with handheld-gone. Whoever is banned or made to leave is
+   * told of the room no more either.
    */
   expel(barred: (seat: Seat) => boolean, code: 'banned' | 'expelled' | 'handheld-gone' = 'banned'): number {
     const seats = this.seats().filter(({ seat }) => barred(seat));
     for (const { conn } of seats) this.refuse(conn, code);
+    if (code !== 'handheld-gone') {
+      const gone = new Set(seats.map(({ seat }) => seat.userId));
+      this.notices.forget(({ userId }) => gone.has(userId));
+    }
     return seats.length;
   }
 
@@ -718,6 +744,8 @@ export class RoomEngine<C extends object> {
       this.transcribe(conn, seat, received);
     } else if (received.type === 'handheld') {
       this.showCode(seat, received);
+    } else if (received.type === 'push') {
+      this.notices.ask(seat, { ...received, wishes: received.wishes ?? undefined });
     }
     // A hello after coming in does nothing.
   }
@@ -1043,6 +1071,7 @@ export class RoomEngine<C extends object> {
     // down are cleaned up here.
     this.dropCursors(this.removeStrayCursors(), conn);
     const kept = this.host.kept();
+    const push = seat.account ? this.host.push() : null;
     this.post(conn, {
       type: 'welcome',
       protocolVersion: PROTOCOL_VERSION,
@@ -1056,11 +1085,13 @@ export class RoomEngine<C extends object> {
       ...this.uploadPolicy(),
       ...this.voiceFor(seat, true),
       ...(kept ? { kept } : {}),
+      ...(push ? { push: { key: push.key } } : {}),
     });
     // A GM is told whom the room keeps out along with the catalog, even when it is nobody: a page that
     // got back in may hold an older list.
     const barred = seat.role === 'gm' ? [this.barredMembers()] : [];
     this.post(conn, { type: 'data', from: AUTHORITY_PEER_ID, events: [...this.catalogEvents(seat), ...barred] });
+    this.notices.entered(seat.userId);
     // While someone is in, the room is checked on rather than deleted.
     this.host.occupied(this.nextCheckAt());
     if (previous) return true;
@@ -1074,7 +1105,8 @@ export class RoomEngine<C extends object> {
    * When the next check comes. Usually it is every OCCUPIED_CHECK_MS. When a logged-in seat's token
    * runs out sooner, it also looks at about TOKEN_GRACE_MS after the token runs out, and when a seat
    * would be left alone for IDLE_MS sooner, or a phone's code runs out, just after that. This is so that
-   * such seats are removed even in a room where nobody sends anything.
+   * such seats are removed even in a room where nobody sends anything. When there is something to tell
+   * those whose page is closed (tellDue), it comes by then too.
    */
   nextCheckAt(): number {
     const expiries = this.seats().flatMap(({ seat }) => [
@@ -1082,7 +1114,8 @@ export class RoomEngine<C extends object> {
       ...(seat.expiresAt === undefined ? [] : [seat.expiresAt + TOKEN_GRACE_MS + 1000]),
       ...(seat.handheld ? [seat.handheld.until + 1000] : []),
     ]);
-    return Math.min(Date.now() + OCCUPIED_CHECK_MS, ...expiries);
+    const tellAt = this.notices.nextAt();
+    return Math.min(Date.now() + OCCUPIED_CHECK_MS, ...expiries, ...(tellAt === null ? [] : [tellAt]));
   }
 
   /** Deletes the cursors of those not in the room. Returns the identifiers deleted. */
@@ -1116,6 +1149,7 @@ export class RoomEngine<C extends object> {
     this.host.voice()?.hangUp(seat.peerId);
     this.handedBack.delete(seat.peerId);
     this.toldGone.delete(seat.peerId);
+    this.notices.left(seat.userId, this.cursorOf(seat)('name'));
     if (this.store.removeOwnedBy(seat.peerId).length > 0) this.scheduleFlush();
     this.broadcast(undefined, { type: 'leave', peerId: seat.peerId });
     if (this.seats().length === 0) this.host.emptied();
@@ -1481,7 +1515,10 @@ export class RoomEngine<C extends object> {
       // A seat writing a cursor of another name, as a reloaded page does, leaves its old one behind.
       if (owner !== null && !existing) this.dropCursors(this.store.removeOwnedBy(seat.peerId), sender);
       const before = this.store.lookup(identifier);
+      const watched = this.notices.watches(aliasName);
+      const replaced = watched ? this.store.get(identifier) : null;
       this.store.put(context, owner);
+      if (watched) this.notices.written(context, replaced);
       // The settings are read again from the Config just written.
       if (identifier === CONFIG_IDENTIFIER) this.limits = null;
       const mine = this.kindOf(identifier, seat);

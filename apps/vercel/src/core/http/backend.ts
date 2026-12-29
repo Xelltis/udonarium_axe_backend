@@ -2,6 +2,7 @@ import type { Account, DirectUploadTarget, KeptRooms, RoomAsset, RoomSummary } f
 import type { Profile, Secret, Session } from '../auth/secrets.js';
 import type { AdminConfig } from '../config/admin.js';
 import type { KeptRoomsConfig } from '../config/kept.js';
+import type { PushKeys } from '../config/push.js';
 import type { LoginConfig } from '../config/login.js';
 import type { Moderation } from '../moderation/activity.js';
 import type { Ban, VoiceAllowance } from '../moderation/bans.js';
@@ -30,6 +31,8 @@ export interface ServerConfig {
   roomRetentionSeconds: number;
   /** The rooms kept for play over days (KEPT_ROOM_DAYS). Null when the room server keeps none. */
   kept: KeptRoomsConfig | null;
+  /** The keys notices of those rooms are sent with (VAPID_PUBLIC_KEY). Null when none are sent. */
+  push: PushKeys | null;
   /** The voice call through Cloudflare Realtime. Null when the room server carries none. */
   voice: VoiceConfig | null;
   /** The transcription of the call. Null when the room server does not transcribe. */
@@ -215,6 +218,8 @@ export interface ServerBackend {
     connect(request: Request, roomKey: string): Promise<Response>;
     /** Who is in the room now, for the operator. None for a room that is not there. */
     seats(roomKey: string): Promise<Seat[]>;
+    /** Has the address with that token told of the room no more (PushNotice's stop). Nothing for an unknown one. */
+    stopPush(roomKey: string, token: string): Promise<void>;
     /** Closes the connections in the room that the ban covers. */
     expel(roomKey: string, ban: Ban): Promise<void>;
     /** Has the room go by what the operator now lets it use of the voice call (RoomEngine.allowVoice). */

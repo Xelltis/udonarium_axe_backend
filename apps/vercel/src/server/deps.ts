@@ -8,6 +8,7 @@ import { webhookAlerts } from '../core/moderation/alerts.js';
 import { banCache } from '../core/moderation/bans.js';
 import { checkStorage } from '../core/moderation/storage.js';
 import type { StorageUsage } from '../core/moderation/storage.js';
+import type { PushPost } from '../core/push/web-push.js';
 import { vercelAssets } from './assets/backend.js';
 import { bucketFor } from './assets/blob-bucket.js';
 import type { AssetBucket } from './assets/bucket.js';
@@ -17,6 +18,7 @@ import type { ServerDeps, Upgrades } from './backend.js';
 import { LIMITS, clientIpOf, redisLimiter } from './limits.js';
 import { redisLobby } from './lobby.js';
 import { redisModeration } from './moderation.js';
+import { postPush } from './push.js';
 import { connectRedis, keyOf } from './redis.js';
 import type { Redis } from './redis.js';
 import { Relay } from './rooms/relay.js';
@@ -41,6 +43,14 @@ export const ORPHAN_SWEEP_EVERY = 20;
  */
 export const UNKEYED_SWEEP_EVERY_MS = 12 * 60 * 60 * 1000;
 
+/**
+ * Without CRON_SECRET, what is due is told only once in this long by GET /internal/notices, across
+ * instances (milliseconds). A cron set to every minute comes a little early or late.
+ *
+ *   sweep:telling   STR   Set when it was told without the secret. Runs out after this long.
+ */
+export const UNKEYED_TELL_EVERY_MS = 50_000;
+
 /** What a sweep deleted, and the store's size when ADMIN_STORAGE_ALERT_GB has it counted. */
 export interface Swept {
   rooms: number;
@@ -63,6 +73,8 @@ export interface DepsOptions {
   parkMs?: number;
   /** Changes the intervals of the lease and the check (milliseconds). */
   timing?: RoomDeps['timing'];
+  /** How a request to a push service is sent. When not given, to the public internet alone (postPush). */
+  postPush?: PushPost;
 }
 
 /** Makes what the room server uses, one of each per instance, from the settings. */
@@ -113,6 +125,7 @@ export const createServerDeps = async (
       isAlive: (other) => relay.isAlive(other),
       retentionSeconds: config.roomRetentionSeconds,
       kept: config.kept,
+      push: config.push && { keys: config.push, post: options.postPush ?? postPush() },
       sessionSecret: (roomKey) => (options.withoutLogin?.has(roomKey) ? null : (config.login?.sessionSecret ?? null)),
       // The body has a limit, so anything over it is uploaded straight to the store instead (with a
       // local directory there is no limit).
@@ -133,7 +146,14 @@ export const createServerDeps = async (
     lobby,
     runtime,
     relay,
-    sweeper: roomSweeper({ redis: connection, key, lobby, deleteAssets, defer }),
+    sweeper: roomSweeper({
+      redis: connection,
+      key,
+      lobby,
+      deleteAssets,
+      tellDue: (roomKey) => runtime.tellDue(roomKey),
+      defer,
+    }),
     orphans,
     assets,
     limit,
@@ -181,6 +201,7 @@ export const backendProvider = (options: DepsOptions) => {
         });
         if (!taken) return null;
       }
+      await deps.sweeper.tell();
       const rooms = await deps.sweeper.now();
       const assets = await deps.orphans();
       // Counted after the sweep, so that what it deleted is not counted. A failure goes to the log.
@@ -189,6 +210,22 @@ export const backendProvider = (options: DepsOptions) => {
         return null;
       });
       return { rooms, assets, storage };
+    },
+    /**
+     * Tells those whose page is closed what is due in the rooms nobody is in. Returns in how many rooms, or
+     * null when it was done less than UNKEYED_TELL_EVERY_MS ago without the secret.
+     */
+    async tell(config: VercelServerConfig, keyed: boolean): Promise<number | null> {
+      if (!config.redisUrl) return 0;
+      const deps = await depsOf(config);
+      if (!keyed) {
+        const taken = await deps.redis.set(deps.key('sweep', 'telling'), '1', {
+          condition: 'NX',
+          expiration: { type: 'PX', value: UNKEYED_TELL_EVERY_MS },
+        });
+        if (!taken) return null;
+      }
+      return deps.sweeper.tell();
     },
     /** What was made (so the tests can reach inside). */
     depsFor: (config: VercelServerConfig) => made.get(`${config.redisUrl}|${config.redisKeyPrefix}`),

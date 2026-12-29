@@ -27,6 +27,7 @@ import type {
   Seat,
   VoiceRoom,
 } from '../../src/core/rooms/host.js';
+import type { PushRoom } from '../../src/core/rooms/notices.js';
 import { ObjectIndex } from '../../src/core/rooms/object-index.js';
 import type { StoredEntry } from '../../src/core/rooms/object-index.js';
 import { describe } from '../../src/core/rooms/visibility.js';
@@ -212,6 +213,20 @@ export class FakeHost implements RoomHost<FakeConn> {
 
   kept(): KeptRooms | null {
     return this.keptFor;
+  }
+
+  /** How those whose page is closed are told of the room: not at all, unless a test sets it. */
+  pushes: PushRoom | null = null;
+
+  push(): PushRoom | null {
+    return this.pushes;
+  }
+
+  /** When something is next to be told, each time it changed. */
+  readonly tellings: (number | null)[] = [];
+
+  tellAt(at: number | null): void {
+    this.tellings.push(at);
   }
 
   occupied(): void {

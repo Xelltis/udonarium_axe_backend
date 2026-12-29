@@ -171,6 +171,7 @@ export const vercelBackend = (deps: ServerDeps): ServerBackend => {
         if (!(await readRoomMeta(redis, key, roomKey))) return [];
         return (await redis.hVals(roomKeysOf(key, roomKey).seats)).map((value) => JSON.parse(value) as Seat);
       },
+      stopPush: (roomKey, token) => runtime.stopPush(roomKey, token),
       expel: (roomKey, ban) => runtime.expel(roomKey, ban),
       allowVoice: (roomKey, voice) => runtime.allowVoice(roomKey, voice),
       /**
@@ -235,6 +236,8 @@ export const storelessBackend = (upgrades: Upgrades): ServerBackend => {
       canUpload: async () => 'room-not-found',
       canDiscard: async () => 'room-not-found',
       seats: none,
+      // There are no rooms, so there is nothing to stop.
+      stopPush: async () => undefined,
       expel: none,
       allowVoice: none,
       // Without Redis there is no login, so the voice routes answer before they get here.

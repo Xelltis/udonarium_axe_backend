@@ -10,6 +10,7 @@ import { KEPT_ROOM_MAKING_MS } from '../src/core/http/backend';
 import { IDLE_MS, OCCUPIED_CHECK_MS, TOKEN_GRACE_MS } from '../src/core/rooms/limits';
 import { CHUNK_BYTES, RoomStore } from '../src/rooms/store';
 import { writeLegacyRoom } from './rows/legacy';
+import { browserOf } from './shared/push-helpers';
 import { connect, contextOf, createRoom, eventually, join, listRooms, refusalOf } from './shared/room-helpers';
 import { SESSION_SECRET, accessTokenFor } from './shared/helpers';
 import { stubOf } from './cf-helpers';
@@ -334,6 +335,75 @@ describe('closing the room', () => {
       return left;
     });
     expect(days).toEqual({ days: 7 });
+  });
+
+  it('wakes a room nobody is in for a turn past its hours, tells its GM, and goes on keeping it', async () => {
+    const HOUR = 60 * 60 * 1000;
+    const kept = 'a'.repeat(31) + '2';
+    await stubOf(kept).create({
+      roomKey: kept,
+      roomId: 'abc',
+      name: 'kept',
+      password: '',
+      creatorUserId: 'user-gm',
+      host: 'backend.example',
+      kept: { days: 30 },
+    });
+    const { client } = await join(kept, 'gm');
+    const browser = await browserOf();
+    const wishes = { kinds: ['asked'], quietFrom: 0, quietTo: 0, zone: 'UTC', words: false };
+    client.send({ type: 'push', endpoint: 'https://push.example/gm', keys: browser.keys, wishes });
+    const turnStart = `piece1@${Date.now() - 2 * HOUR}`;
+    const turn = { currentIdentifier: 'piece1', turnStart, turnHours: 3 };
+    client.emit([{ eventName: SyncEvent.UPDATE, data: contextOf('TurnState', 1, 0.5, turn, 'TurnState') }]);
+    await client.expectQuiet();
+    // Moving the turn on moves the alarm, while people are in the room too.
+    const sooner = { ...turn, turnHours: 2 + 1 / 60 };
+    client.emit([{ eventName: SyncEvent.UPDATE, data: contextOf('TurnState', 2, 0.5, sooner, 'TurnState') }]);
+    await client.expectQuiet();
+    expect((await clockOf(kept)).alarm).toBeLessThan(Date.now() + 61_000);
+    client.emit([{ eventName: SyncEvent.UPDATE, data: contextOf('TurnState', 3, 0.5, turn, 'TurnState') }]);
+    await client.expectQuiet();
+    client.close();
+    const emptied = await eventually(
+      () => clockOf(kept),
+      (clock) => clock.emptiedAt !== null
+    );
+    expect(emptied.alarm).toBeLessThanOrEqual(Date.now() + HOUR);
+    await evictDurableObject(stubOf(kept));
+
+    const sent: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      sent.push(String(input));
+      return new Response(null, { status: 410 });
+    });
+    // An alarm that comes early tells nothing and deletes nothing.
+    await runDurableObjectAlarm(stubOf(kept));
+    expect(sent).toEqual([]);
+    expect((await clockOf(kept)).alarm).toBeLessThanOrEqual(Date.now() + HOUR);
+    const now = Date.now();
+    await runInDurableObject(stubOf(kept), async (instance: RoomDurableObject) => {
+      vi.spyOn(Date, 'now').mockReturnValue(now + HOUR);
+      await instance.alarm();
+      vi.mocked(Date.now).mockRestore();
+    });
+    await eventually(
+      async () => sent.length,
+      (count) => count > 0
+    );
+    expect(sent).toEqual(['https://push.example/gm']);
+    const after = await clockOf(kept);
+    expect(after.alarm).toBeGreaterThan(Date.now() + 29 * 24 * HOUR);
+    // The push service knew the address no more, so the room does not either. What it was told is late stays so.
+    const left = await eventually(
+      () =>
+        runInDurableObject(stubOf(kept), (_instance, state) => ({
+          addresses: state.storage.sql.exec('SELECT token FROM push').toArray().length,
+          late: state.storage.sql.exec<{ turn: string }>('SELECT turn FROM push_late').one().turn,
+        })),
+      ({ addresses }) => addresses === 0
+    );
+    expect(left).toEqual({ addresses: 0, late: turnStart });
   });
 
   it('lets out a seat whose login ran out though nobody sends anything, and keeps the room', async () => {

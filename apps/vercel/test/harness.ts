@@ -1,3 +1,4 @@
+import { createECDH } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 
@@ -17,6 +18,17 @@ import type { Harness, TestSocket } from './shared/harness-api.js';
 // own Redis prefix and assets kept in memory. The test files of a worker share their modules (the
 // tests run without isolation), so the room server is started the first time a file uses it and
 // closed when that file is done (test/setup.ts).
+
+/** Keys to send notices with, made up for this run. */
+const pair = createECDH('prime256v1');
+const vapid = {
+  VAPID_PUBLIC_KEY: pair.generateKeys().toString('base64url'),
+  // Node leaves out the zero bytes it may begin with.
+  VAPID_PRIVATE_KEY: Buffer.concat([Buffer.alloc(32), pair.getPrivateKey()])
+    .subarray(-32)
+    .toString('base64url'),
+  VAPID_SUBJECT: 'mailto:operator@backend.example',
+};
 
 /** A room server for one test file. */
 const start = async () => {
@@ -40,6 +52,7 @@ const start = async () => {
     WORKERS_AI_API_URL: 'https://workers-ai.test/client/v4',
     KEPT_ROOM_DAYS: '30',
     KEPT_ROOM_LIMIT: '1000',
+    ...vapid,
   };
   const config = parseServerConfig(env);
   const bucket = memoryBucket();
@@ -51,6 +64,8 @@ const start = async () => {
     // The tests make the limits small, to check 429 in a few requests.
     limits: { upload: 5, read: 5, room: 5, auth: 5 },
     withoutLogin,
+    // The push services are fakes the tests answer for, which no name leads to.
+    postPush: (endpoint, request) => fetch(endpoint, request),
     defer: (work) => {
       const tracked = work.catch(() => undefined).finally(() => deferred.delete(tracked));
       deferred.add(tracked);
@@ -59,7 +74,12 @@ const start = async () => {
 
   const appWith = (overrides: Record<string, string | undefined>) =>
     createApp({
-      server: { env: () => ({ ...env, ...overrides }), backendFor: provider.backendFor, sweep: provider.sweep },
+      server: {
+        env: () => ({ ...env, ...overrides }),
+        backendFor: provider.backendFor,
+        sweep: provider.sweep,
+        tell: provider.tell,
+      },
     });
   const app = appWith({});
   const server = createServer(app.fetch, upgrades);

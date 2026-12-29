@@ -34,6 +34,7 @@ const setUp = async (rooms: Record<string, 'past' | 'future'>, overrides: Partia
     deleteAssets: async (roomKey) => {
       deleted.push(roomKey);
     },
+    tellDue: async () => undefined,
     defer: (work) => void deferred.push(work),
     ...overrides,
   });

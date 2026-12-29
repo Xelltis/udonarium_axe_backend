@@ -163,6 +163,7 @@ describe('the backend without a store', () => {
     expect(await backend.rooms.remove('r', 'u')).toBe('not-found');
     expect(await backend.rooms.canUpload('r', 'u')).toBe('room-not-found');
     expect(await backend.rooms.canDiscard('r', 'u', SHA)).toBe('room-not-found');
+    await expect(backend.rooms.stopPush('r', 'token')).resolves.toBeUndefined();
     expect((await backend.rooms.connect(upgradeRequest(), 'r')).status).toBe(426);
     expect(decodeFrame(socket.sent[0] as Uint8Array)).toMatchObject({ code: 'room-not-found' });
     expect(socket.closed).toEqual({ code: 4000, reason: 'room-not-found' });

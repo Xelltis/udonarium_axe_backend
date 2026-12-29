@@ -52,6 +52,7 @@ const roomDepsOf = async (redis: Redis, overrides: Partial<RoomDeps> = {}) => {
     instance: 'here',
     retentionSeconds: 3600,
     kept: null,
+    push: null,
     sessionSecret: () => SECRET,
     assetUpload: null,
     deleteAssets: async () => undefined,

@@ -110,6 +110,7 @@ const setUp = (options: { direct?: boolean; roomStorageLimitBytes?: number } = {
       contactUrl: null,
       roomRetentionSeconds: 3600,
       kept: null,
+      push: null,
       voice: null,
       transcription: null,
     });

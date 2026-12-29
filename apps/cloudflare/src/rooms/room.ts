@@ -7,6 +7,8 @@ import { parseConfig } from '../config';
 import { hashPassword } from '../core/rooms/password';
 import { RoomEngine } from '../core/rooms/engine';
 import type { HandheldBook, ShownCode } from '../core/rooms/handheld';
+import type { PushAddress, PushBook, PushRoom } from '../core/rooms/notices';
+import { sendPush, stopUrlOf } from '../core/push/web-push';
 import { DAY_SECONDS } from '../core/config/kept';
 import type { RoomInit } from '../core/http/backend';
 import { banCache, seatBarredBy } from '../core/moderation/bans';
@@ -80,6 +82,8 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
   private deleting = false;
   /** How long the room was made to be kept for, or null for one that is not. Undefined before it is read. */
   private madeKept: KeptRooms | null | undefined;
+  /** How people are told of the room while their page is closed. Undefined before it is worked out. */
+  private pushRoom: PushRoom | null | undefined;
   /** Whether the table of those watching is made in this room's storage. */
   private watchingReady = false;
   /** Whether the table of those kept out is made in this room's storage. */
@@ -140,6 +144,7 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
       sql.exec('INSERT INTO kept_room (days) VALUES (?)', init.kept.days);
     }
     this.madeKept = undefined;
+    this.pushRoom = undefined;
     // When nobody comes in, the room goes after the retention period, as when everyone in it has left.
     await this.ctx.storage.setAlarm(Date.now() + this.retentionMs());
     await this.lobby().register(
@@ -600,6 +605,9 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
    * checks again later. When everyone is gone without their leaving being seen (as when the Worker went
    * down), it starts counting the retention period from then. When the retention period has passed since
    * the last person left, it takes the room off the list and deletes everything kept.
+   *
+   * In a room kept for play over days it also comes when there is something to tell those whose page is
+   * closed, whether or not anyone is in the room.
    */
   override async alarm(): Promise<void> {
     // Deletes again a room that could not be deleted all the way. If it is being deleted right now, the
@@ -616,6 +624,7 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
     this.engine.expireSeats();
     if (seated > 0 && this.engine.seats().length === 0) return;
     const room = this.roomRow();
+    if (room) this.engine.notices.tellDue();
     if (room && this.engine.seats().length > 0) {
       this.engine.dropStrayCursors();
       await this.ctx.storage.setAlarm(this.engine.nextCheckAt());
@@ -627,7 +636,17 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
       this.lobbyChanged(room.room_key);
       return;
     }
+    // The alarm may have come for what there was to tell, or have been set for fewer days than now.
+    if (room && this.kept() && (room.emptied_at as number) + this.retentionMs() > Date.now()) {
+      await this.ctx.storage.setAlarm(this.emptyAlarmAt(room.emptied_at as number));
+      return;
+    }
     await this.wipe(room?.room_key ?? null);
+  }
+
+  /** When the alarm of a room nobody is in comes: once its retention period is over, or something is to be told. */
+  private emptyAlarmAt(emptiedAt: number): number {
+    return Math.min(emptiedAt + this.retentionMs(), this.engine.notices.nextAt() ?? Infinity);
   }
 
   /**
@@ -658,7 +677,10 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
       this.barredReady = false;
       this.handheldReady = false;
       this.voiceReady = false;
+      this.pushReady = false;
+      this.pushAddresses = null;
       this.madeKept = undefined;
+      this.pushRoom = undefined;
       await this.ctx.storage.deleteAll();
       await this.ctx.storage.deleteAlarm();
     } catch (err) {
@@ -881,8 +903,109 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
 
   /** Everyone has gone. The retention period is counted from here. */
   emptied(): void {
-    this.ctx.storage.sql.exec('UPDATE room SET emptied_at = ?', Date.now());
-    void this.ctx.storage.setAlarm(Date.now() + this.retentionMs());
+    const now = Date.now();
+    this.ctx.storage.sql.exec('UPDATE room SET emptied_at = ?', now);
+    void this.ctx.storage.setAlarm(this.emptyAlarmAt(now));
+  }
+
+  /**
+   * What is next to be told moved. While someone is in the room, the alarm moves to it. With nobody in
+   * it, it only ever moves when the alarm has come (alarm sets it again) or when an address goes, and an
+   * alarm that comes for nothing does no harm.
+   */
+  tellAt(at: number | null): void {
+    if (at !== null && this.engine.seats().length > 0) void this.ctx.storage.setAlarm(this.engine.nextCheckAt());
+  }
+
+  /** How people are told of the room while their page is closed. Worked out once: it is asked with every line. */
+  push(): PushRoom | null {
+    if (this.pushRoom === undefined) {
+      const room = this.roomRow();
+      const keys = parseConfig(this.env).push;
+      this.pushRoom =
+        room && keys && this.kept()
+          ? {
+              key: keys.publicKey,
+              roomKey: room.room_key,
+              roomName: room.name,
+              book: this.pushBook,
+              stopUrl: (token) => stopUrlOf(room.host, room.room_key, token),
+              send: (address, text) =>
+                sendPush(address, text, keys, async (endpoint, request) => {
+                  // A Worker reaches the public internet alone. A redirect is not followed: it would lead
+                  // where the address was not checked.
+                  const response = await fetch(endpoint, { ...request, redirect: 'manual' });
+                  await response.body?.cancel();
+                  return response;
+                }),
+            }
+          : null;
+    }
+    return this.pushRoom;
+  }
+
+  /** The addresses people are told at, held in memory once read. Null before. */
+  private pushAddresses: Map<string, PushAddress> | null = null;
+  private pushReady = false;
+
+  /**
+   * The addresses, kept in the push table with one to a row in JSON, and the turn last told to be late in
+   * push_late. Made the first time either is written.
+   */
+  private readonly pushBook: PushBook = {
+    list: () => [...this.heldAddresses().values()],
+    put: (address) => {
+      this.heldAddresses().set(address.token, address);
+      this.pushTables().exec(
+        'INSERT INTO push (token, address) VALUES (?, ?) ON CONFLICT (token) DO UPDATE SET address = excluded.address',
+        address.token,
+        JSON.stringify(address)
+      );
+    },
+    remove: (token) => {
+      this.heldAddresses().delete(token);
+      this.pushTables().exec('DELETE FROM push WHERE token = ?', token);
+    },
+    // Asked and told of only once someone is told of the room, so the tables are there.
+    late: () => this.ctx.storage.sql.exec<{ turn: string }>('SELECT turn FROM push_late').one().turn,
+    setLate: (turn) => {
+      this.ctx.storage.sql.exec('UPDATE push_late SET turn = ?', turn);
+    },
+  };
+
+  private heldAddresses(): Map<string, PushAddress> {
+    this.pushAddresses ??= new Map(
+      this.hasPushTables()
+        ? this.ctx.storage.sql
+            .exec<{ token: string; address: string }>('SELECT token, address FROM push ORDER BY rowid')
+            .toArray()
+            .map(({ token, address }) => [token, JSON.parse(address) as PushAddress])
+        : []
+    );
+    return this.pushAddresses;
+  }
+
+  private hasPushTables(): boolean {
+    this.pushReady ||=
+      this.ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'push_late'").toArray()
+        .length > 0;
+    return this.pushReady;
+  }
+
+  private pushTables(): SqlStorage {
+    const sql = this.ctx.storage.sql;
+    if (!this.hasPushTables()) {
+      sql.exec('CREATE TABLE push (token TEXT PRIMARY KEY, address TEXT NOT NULL)');
+      sql.exec('CREATE TABLE push_late (id INTEGER PRIMARY KEY CHECK (id = 1), turn TEXT NOT NULL)');
+      sql.exec("INSERT INTO push_late (id, turn) VALUES (1, '')");
+      this.pushReady = true;
+    }
+    return sql;
+  }
+
+  /** Has the address with that token told of the room no more. */
+  stopPush(token: string): void {
+    this.engine.notices.forget((address) => address.token === token);
   }
 
   /**

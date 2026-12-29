@@ -23,6 +23,7 @@ import {
   adminWebhookOf,
   adminWebhookValid,
 } from '../core/config/admin.js';
+import { pushEntries, pushKeysOf, pushKeysValid } from '../core/config/push.js';
 import { roomStorageEntries, roomStorageLimitOf, roomStorageValid } from '../core/config/rooms.js';
 import { keptEntries, keptRoomsOf, keptRoomsValid } from '../core/config/kept.js';
 import { ConfigError, loginComplete, loginEntries, loginOf, sessionSecretLongEnough } from '../core/config/login.js';
@@ -71,6 +72,7 @@ const serverSchema = pipe(
     ...adminEntries,
     ...roomStorageEntries,
     ...keptEntries,
+    ...pushEntries,
     ...voiceEntries,
     ...transcriptionEntries,
     WORKERS_AI_ACCOUNT_ID: optional(string()),
@@ -84,6 +86,7 @@ const serverSchema = pipe(
   adminStorageAlertValid(),
   roomStorageValid(),
   keptRoomsValid(),
+  pushKeysValid(),
   adminContactValid(),
   voicePairsComplete(),
   voiceApiUrlValid(),
@@ -195,6 +198,7 @@ export const parseServerConfig = (env: unknown): VercelServerConfig => {
         : null,
     roomRetentionSeconds: parsed.ROOM_RETENTION_HOURS * HOUR_SECONDS,
     kept: keptRoomsOf(parsed),
+    push: pushKeysOf(parsed),
     roomSocketSeconds: parsed.ROOM_SOCKET_SECONDS,
     redisUrl,
     redisKeyPrefix: given(parsed.REDIS_KEY_PREFIX) ?? DEFAULT_REDIS_KEY_PREFIX,

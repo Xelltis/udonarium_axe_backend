@@ -7,7 +7,7 @@ import { createServer } from '../src/server/node.js';
 const provider = backendProvider({ defer: waitUntil });
 
 export const app = createApp({
-  server: { backendFor: provider.backendFor, sweep: provider.sweep },
+  server: { backendFor: provider.backendFor, sweep: provider.sweep, tell: provider.tell },
 });
 
 // The Vercel Node.js runtime hands requests to the Node HTTP server that is the default export.
