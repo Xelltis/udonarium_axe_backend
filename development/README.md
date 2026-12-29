@@ -73,11 +73,11 @@ Vercel版を直すときは、テストが使うRedisも立てておきます（
 
 lefthookは、コミットとpushのときに次のことを確かめます。
 
-| フック       | 確かめること                                                                                                                                 |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `commit-msg` | コミットメッセージが[Conventional Commits](https://www.conventionalcommits.org/ja/)の形か（commitlint）                                      |
-| `pre-commit` | stagedのTypeScriptにESLint（アプリごと。整形の崩れも見る）、PHPにPHP-CS-FixerとPHPStan（Dockerで動かす）、stagedの写しが正本と同じか（毎回） |
-| `pre-push`   | pushに変更が入っているアプリの型検査とテスト（Vercel版は`check:esm`も。Redisが要る）                                                         |
+| フック       | 確かめること                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `commit-msg` | コミットメッセージが[Conventional Commits](https://www.conventionalcommits.org/ja/)の形か（commitlint）                                    |
+| `pre-commit` | stagedのTypeScriptにoxlintとPrettierの確認（アプリごと）、PHPにPHP-CS-FixerとPHPStan（Dockerで動かす）、stagedの写しが正本と同じか（毎回） |
+| `pre-push`   | pushに変更が入っているアプリの型検査とテスト（Vercel版は`check:esm`も。Redisが要る）                                                       |
 
 フックは、手段を問わず迂回しないでください（`--no-verify`、`LEFTHOOK=0`、`core.hooksPath`の変更、設定の一時的な無効化）。
 落ちたら原因を直してから、もう一度コミットします。
@@ -194,7 +194,8 @@ npm test                 # Workersのランタイム（workerd）の中で。カ
 TypeScriptのアプリは、Prettierで整形します。
 設定はフロントエンドと同じです（シングルクォート、`printWidth: 120`、`trailingComma: 'es5'`）。
 各アプリで`npm run format`を流すと整い、CIは`npm run format:check`で確かめます。
-ESLintにPrettierを組み込んである（`eslint-plugin-prettier`、フロントエンドと同じ）ので、`npm run lint`とコミットのときのESLintも、整形の崩れを見つけます。
+コミットのときも、lefthookがstagedのファイルを`prettier --check`で確かめます。
+lintはoxlint（設定は各アプリの`.oxlintrc.json`）で、整形の崩れは見ません。
 Markdownは表を手でそろえるので、Prettierの対象から外しています。
 PHPは`bin/php-cs-fixer fix`で整えます。
 

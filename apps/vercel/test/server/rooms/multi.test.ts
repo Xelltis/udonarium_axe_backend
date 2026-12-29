@@ -226,7 +226,7 @@ describe('a room whose sockets reach different instances', () => {
       expect(alice.events().some((event) => (event.data as { identifier?: string }).identifier === 'scene')).toBe(true)
     );
     const event = alice.events().find((item) => (item.data as { identifier?: string }).identifier === 'scene');
-    expect((event?.data as { syncData: { scene: string } }).syncData.scene).toBe(scene);
+    expect((event?.data as { syncData: { scene: string } } | undefined)?.syncData.scene).toBe(scene);
   });
 
   it('carries what the holder sends a socket elsewhere in order, a frame in parts before the next', async () => {
