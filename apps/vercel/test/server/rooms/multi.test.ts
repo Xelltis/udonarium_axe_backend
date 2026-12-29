@@ -722,6 +722,8 @@ describe('a room whose sockets reach different instances', () => {
       expect(alice.messages().some((message) => message.type === 'error' && message.code === 'room-deleted')).toBe(true)
     );
     expect(info).toHaveBeenCalledWith(expect.stringContaining('"event":"delete","detail":"operator"'));
+    // The owner is still deleting what the room kept, for which it needs its Redis.
+    await vi.waitFor(async () => expect(await a.redis.exists(roomKeysOf(a.key, 'room').meta)).toBe(0));
   });
 
   it('finds no room to delete from another instance when it went meanwhile', async () => {

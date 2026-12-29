@@ -154,6 +154,7 @@ describe('getting into the dashboard through Discord', () => {
     const cancelled = await setOut();
     const noCode = await open(`/login/callback?state=${cancelled.state}`, { cookie: cancelled.cookie });
     const failing = await setOut();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     fakeDiscord({ id: '1' }, 500);
     const discordDown = await open(`/login/callback?code=c&state=${failing.state}`, { cookie: failing.cookie });
 
@@ -161,6 +162,7 @@ describe('getting into the dashboard through Discord', () => {
     expect(fragmentOf(wrongBrowser)).toBe('#denied=state');
     expect(fragmentOf(noCode)).toBe('#denied=cancelled');
     expect(fragmentOf(discordDown)).toBe('#denied=discord');
+    expect(error).toHaveBeenCalledTimes(1);
   });
 
   it('says so when login is not set up, and counts the trips against the sender', async () => {

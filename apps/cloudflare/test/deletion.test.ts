@@ -152,7 +152,10 @@ describe('deleting a room', () => {
           lobby: () => { remove: (key: string) => Promise<void> };
         };
         const lobby = room.lobby.bind(instance);
+        // The room may still be telling the list that the GM came in.
+        const told = { setMembers: async () => undefined, setGameMasters: async () => undefined };
         room.lobby = () => ({
+          ...told,
           remove: (key: string) => {
             resolveAsked();
             return new Promise<void>((resolve) => {
