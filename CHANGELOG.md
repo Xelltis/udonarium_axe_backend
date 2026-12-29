@@ -1,3 +1,17 @@
+# [1.12.0](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.11.0...v1.12.0) (2026-12-29)
+
+### Bug Fixes
+
+* **rooms:** leave the extensions setting out of protocol 12 ([842ee9a](https://github.com/Xelltis/udonarium_axe_backend/commit/842ee9a50168842e788b8e238dfce8fa0b8aa691))
+
+### Features
+
+* **rooms:** hold the handouts, stage plan, safety and schedule to their rules ([a70d2de](https://github.com/Xelltis/udonarium_axe_backend/commit/a70d2dea9d5f6776183239913c8c0b235d134f5f))
+* **rooms:** keep rooms for play over days ([29ec1a4](https://github.com/Xelltis/udonarium_axe_backend/commit/29ec1a447b23082b9e7682ae90165aa8134a3ce9))
+* **rooms:** let phones in by a code a seat shows ([f0caed6](https://github.com/Xelltis/udonarium_axe_backend/commit/f0caed662b20fed6ea096ec8657324bad262d14b))
+* **rooms:** raise the contract to protocol 12 ([8f85acf](https://github.com/Xelltis/udonarium_axe_backend/commit/8f85acf9a163ebdfa5f21b3753a685d38d5829d2))
+* **rooms:** tell those whose page is closed what concerns them ([2959ebb](https://github.com/Xelltis/udonarium_axe_backend/commit/2959ebbced962aef66882dab487f2a13e3f07e89))
+
 # [1.11.0](https://github.com/Xelltis/udonarium_axe_backend/compare/v1.10.3...v1.11.0) (2026-12-26)
 
 ### Features
