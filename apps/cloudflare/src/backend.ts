@@ -83,6 +83,7 @@ export const cloudflareBackend = (env: Env, waitUntil: (work: Promise<unknown>) 
       find: (roomKey, userId) => lobby().find(roomKey, userId),
       all: () => lobby().all(),
       occupied: () => lobby().occupied(),
+      keep: (roomKey, accountKey, limits) => lobby().keep(roomKey, accountKey, limits),
     },
     rooms: {
       create: (init) => room(init.roomKey).create(init),
@@ -91,6 +92,9 @@ export const cloudflareBackend = (env: Env, waitUntil: (work: Promise<unknown>) 
       canDiscard: (roomKey, userId, assetId) => room(roomKey).canDiscard(userId, assetId),
       connect: (request, roomKey) => room(roomKey).fetch(request),
       seats: (roomKey) => room(roomKey).seats(),
+      stopPush: async (roomKey, token) => {
+        await room(roomKey).stopPush(token);
+      },
       expel: async (roomKey, ban) => {
         await room(roomKey).expel(ban);
       },

@@ -25,6 +25,7 @@ export type ErrorCode =
   | 'too-many-passkeys'
   | 'blocked'
   | 'room-storage-full'
+  | 'kept-rooms-full'
   | 'hash-mismatch'
   | 'origin-not-allowed'
   | 'not-found'

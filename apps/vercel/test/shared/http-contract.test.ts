@@ -2,7 +2,18 @@ import { describe, expect, it } from 'vitest';
 
 import http from '../../contracts/fixtures/http.json' with { type: 'json' };
 import { callApi, logIn } from './auth-helpers.js';
-import { ROOM_KEY, accessTokenFor, assetTokenFor, freshFile, put, jsonOf, shapeOf } from './helpers.js';
+import { harness } from '../harness.js';
+import {
+  ORIGIN,
+  ROOM_KEY,
+  accessTokenFor,
+  freshIp,
+  assetTokenFor,
+  freshFile,
+  put,
+  jsonOf,
+  shapeOf,
+} from './helpers.js';
 import { createRoom, prepareAssetRooms } from './room-helpers.js';
 
 // Checks with real calls that the HTTP answers have the same shape as the examples in
@@ -37,12 +48,43 @@ describe('the HTTP contract', () => {
     expect(shapeOf(await res.json())).toEqual(shapeOf(http.room));
   });
 
+  it('opens a room kept for play over days, and refuses one past the limit, as the examples say', async () => {
+    const post = (env: Record<string, string>) =>
+      harness.fetchWith(
+        new Request('https://backend.example/v1/rooms', {
+          method: 'POST',
+          headers: {
+            Origin: ORIGIN,
+            'CF-Connecting-IP': freshIp(),
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessTokenFor('user-shape-keeper')}`,
+          },
+          body: JSON.stringify(http.createKeptRoomRequest),
+        }),
+        env
+      );
+    const made = await post({});
+    const { roomKey } = await jsonOf<{ roomKey: string }>(made);
+    const found = await callApi(`/v1/rooms/${roomKey}`, { token: accessTokenFor('user-shape-keeper') });
+    expect(shapeOf(await found.json())).toEqual(shapeOf(http.keptRoom));
+
+    const full = await post({ KEPT_ROOMS_PER_ACCOUNT: '1' });
+    expect([full.status, await full.json()]).toEqual([409, http.keptRoomsFull]);
+  });
+
   it('tells its login, the tokens and the account as the examples say', async () => {
-    const config = await callApi('/v1/auth/config');
+    const kept = await callApi('/v1/auth/config');
+    const config = await harness.fetchWith(
+      new Request('https://backend.example/v1/auth/config', {
+        headers: { Origin: ORIGIN, 'CF-Connecting-IP': freshIp() },
+      }),
+      { KEPT_ROOM_DAYS: undefined }
+    );
     const tokens = await logIn({ id: '77', username: 'shape' });
     const account = await callApi('/v1/account', { token: tokens.accessToken });
 
     expect(shapeOf(await config.json())).toEqual(shapeOf(http.authConfig));
+    expect(shapeOf(await kept.json())).toEqual(shapeOf(http.authConfigKept));
     expect(shapeOf(tokens)).toEqual(shapeOf(http.tokenResponse));
     expect(shapeOf(await account.json())).toEqual(shapeOf(http.account));
   });

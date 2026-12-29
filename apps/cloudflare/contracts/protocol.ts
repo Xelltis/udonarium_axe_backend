@@ -15,7 +15,7 @@
  * Raised when an envelope changes shape, or when what the server shows or lets be written changes.
  * The server refuses a hello of another version with protocol-mismatch.
  */
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 
 /**
  * The room server's own peer id. It has a shape that cannot clash with a client's id.
@@ -47,7 +47,8 @@ export interface EventContext {
  * The role in a room. The server decides it, and the server also overwrites the role on PeerCursor.
  *
  * - gm: whoever made the room, and whoever a GM made gm
- * - pl: whoever came in logged in (unless an invite link or a GM changed it)
+ * - pl: whoever came in logged in (unless an invite link or a GM changed it), and a phone let in as a
+ *   seat of its own by a GM's code (HandheldRequest)
  * - guest: whoever came in without logging in, as a guest. They can write only their own cursor and
  *   lines in the tabs that guests may also speak in, or that name them among their readers
  */
@@ -116,6 +117,8 @@ export interface Member {
   peerId: string;
   userId: string;
   role: PeerRole;
+  /** What it was let in as, where it is a phone let in by a code (HandheldRequest). */
+  handheld?: HandheldWay;
 }
 
 // ---- client to server ----
@@ -144,6 +147,34 @@ export interface HelloMessage {
    * refused with idle.
    */
   idleMs?: number;
+  /**
+   * For a phone let in by a code (HandheldRequest). With it, accessToken and invite are not read, and
+   * the room's password is not asked for.
+   */
+  handheld?: HandheldPass;
+}
+
+/**
+ * What a phone is let in as.
+ *
+ * - screen: a second screen of whoever shows the code. It is a seat of the same user id and the same
+ *   role, whatever that role comes to be, so it sees and may write what they do. It makes no
+ *   PeerCursor, and RoomSummary's members leaves it out (MAX_MEMBERS counts it)
+ * - seat: a seat of its own, for someone who has nothing but a phone. It is a player, though not logged
+ *   in, and ROLE_REQUEST does not change its role
+ */
+export const HANDHELD_WAYS = ['screen', 'seat'] as const;
+export type HandheldWay = (typeof HANDHELD_WAYS)[number];
+
+/** What a phone says hello with. */
+export interface HandheldPass {
+  /** The code it read. */
+  code: string;
+  /**
+   * A word the phone made up by itself, 1 to MAX_HANDHELD_PASS_LENGTH characters. The first phone to
+   * come by a code has the code for itself: from then on only the same pass is let in by it.
+   */
+  pass: string;
 }
 
 /** Sends a batch of events. With `to`, it reaches only that peer; without it, everyone but the sender. */
@@ -211,6 +242,136 @@ export interface TranscriptionRequest {
   language?: string;
 }
 
+/**
+ * Lets one phone in by a code this seat shows (as a QR code), or lets it go. Nothing comes back.
+ *
+ * A GM's or player's seat may show a screen code, and a GM's alone a seat code. From any other seat, that
+ * of a phone let in by a code included, and past MAX_HANDHELD_CODES for one user id, the code is not kept,
+ * so a phone that reads it is refused with handheld-unknown. A code nobody has read is kept for HANDHELD_CODE_SECONDS, and one that has been read
+ * for HANDHELD_PASS_SECONDS from the first time. Sending a code again changes nothing about it.
+ *
+ * With on false, or once the code runs out, the code is good no more and whoever came in by it is closed
+ * with handheld-gone. Only a seat of the user id that showed the code may let it go. The codes someone
+ * showed, and the one they came in by, also go when a GM has them leave the room (EXPEL_REQUEST).
+ *
+ * A phone let in by a screen code is let in whether or not whoever showed it is in the room. It says hello
+ * with their user id (another is refused with handheld-unknown), and without a token even where that
+ * user id begins with ACCOUNT_USER_ID_PREFIX. One let in by a seat code may say hello with any user id of a
+ * guest, which nobody but that phone may then claim (unauthorized).
+ *
+ * The last part of a phone's peer id (the 7 characters at the end of ROOM_PEER_ID_PATTERN, empty for
+ * other seats) is a digest of its code, since the rest is the same for every seat of one user id. The
+ * server does not check what it is a digest of. A phone that claims the peer id of a seat that did not come
+ * in by its code is refused with bad-message.
+ */
+export interface HandheldRequest {
+  type: 'handheld';
+  /** HANDHELD_CODE. Axe makes it. */
+  code: string;
+  way: HandheldWay;
+  /** False lets go of the code, and of the phone that came by it. */
+  on: boolean;
+}
+
+/** The form of a code a phone is let in by. */
+export const HANDHELD_CODE = /^[0-9A-Za-z]{16}$/;
+
+/** The longest pass of a phone (in characters). */
+export const MAX_HANDHELD_PASS_LENGTH = 128;
+
+/** How many codes one user id may have at once, those read included. */
+export const MAX_HANDHELD_CODES = 20;
+
+/** How long a code nobody has read lets a phone in (in seconds). */
+export const HANDHELD_CODE_SECONDS = 15 * 60;
+
+/** How long a code that has been read goes on letting its phone in, from the first time (in seconds). */
+export const HANDHELD_PASS_SECONDS = 24 * 60 * 60;
+
+/**
+ * What someone may be told of while their page is closed.
+ *
+ * - turn: the turn came to a character of theirs (TURN_STATE_ALIAS), one without isNpc
+ * - whisper: a whisper to them
+ * - called: a line with their name in it, or that of a character of theirs, of 2 characters or more
+ * - asked: a vote or a roll call that asks them began. A GM who chose it is also told of a turn past its
+ *   hours (late in PushNotice)
+ */
+export const PUSH_KINDS = ['turn', 'whisper', 'called', 'asked'] as const;
+export type PushKind = (typeof PUSH_KINDS)[number];
+
+/** How someone would be told of things while their page is closed. */
+export interface PushWishes {
+  kinds: PushKind[];
+  /**
+   * The hours of their day (0 to 23) nothing is told in, from quietFrom up to quietTo. The same twice for
+   * none. What happens in between is told of in one notice once they are over.
+   */
+  quietFrom: number;
+  quietTo: number;
+  /** The time zone those hours are of, by its IANA name (Asia/Tokyo). An unknown one counts as UTC. */
+  zone: string;
+  /** Whether what was said is told too. */
+  words: boolean;
+}
+
+/**
+ * Has the browser at an address told of the room while the person's page is closed, or no more. Only
+ * where welcome has push. Nothing comes back.
+ *
+ * Someone is told only while no seat of theirs is in the room, of what they could see there, and at most
+ * MAX_PUSHES_PER_HOUR times an hour: the rest is counted, and told of in one notice in the next hour. One
+ * person may have MAX_PUSH_ADDRESSES addresses in a room, and the oldest go past that. An address goes
+ * with keys null, with a POST to the notice's stop, when its push service says it is gone, when the person
+ * is made to leave the room or banned, and with the room.
+ */
+export interface PushRequest {
+  type: 'push';
+  /** Where the browser's push service takes notices for it: https, up to MAX_PUSH_ENDPOINT_LENGTH characters. */
+  endpoint: string;
+  /** The keys of the browser's subscription, in base64url. Null to be told there no more. */
+  keys: { p256dh: string; auth: string } | null;
+  /** Left out only with keys null. */
+  wishes?: PushWishes;
+}
+
+/** The longest address of a push service (in characters). */
+export const MAX_PUSH_ENDPOINT_LENGTH = 2048;
+
+/** How many addresses one person may be told at in one room. */
+export const MAX_PUSH_ADDRESSES = 5;
+
+/** How many notices one room sends one person in an hour. */
+export const MAX_PUSHES_PER_HOUR = 10;
+
+/** The longest words of a line in a notice (in characters). Longer ones are cut. */
+export const MAX_PUSH_WORDS_LENGTH = 80;
+
+/** What a notice tells of: one of PUSH_KINDS, or late, a turn past its hours (turnHours), told to GMs alone. */
+export type PushNoticeKind = PushKind | 'late';
+
+/**
+ * What a browser is sent (Web Push), as the JSON it decrypts. When several things are told of in one
+ * notice, it is the latest of them.
+ */
+export interface PushNotice {
+  kind: PushNoticeKind;
+  /** The room's key. */
+  room: string;
+  roomName: string;
+  /**
+   * Who or what it is of: the speaker of a line, the name of the character whose turn it is, or the title
+   * of the vote. Missing where the character's name is hidden.
+   */
+  by?: string;
+  /** What was said, where the wishes have words. */
+  words?: string;
+  /** How many other things it tells of, where there are any. */
+  more?: number;
+  /** A POST to this URL, without a body or a token, has this address told of the room no more (204). */
+  stop: string;
+}
+
 export type ClientMessage =
   | HelloMessage
   | SendMessage
@@ -220,7 +381,9 @@ export type ClientMessage =
   | AssetTokenRequest
   | ActiveMessage
   | SeenRequest
-  | TranscriptionRequest;
+  | TranscriptionRequest
+  | HandheldRequest
+  | PushRequest;
 
 // ---- server to client ----
 
@@ -262,6 +425,25 @@ export interface WelcomeMessage {
    * where there is none, or while the operator has stopped it (VoiceMessage): Axe then shows no call.
    */
   voice?: VoiceWelcome;
+  /** For a room kept for play over days (CreateRoomRequest's kept): how long it stays. Missing for any other. */
+  kept?: KeptRooms;
+  /**
+   * The key a browser subscribes with to be told of the room while its page is closed (PushRequest). Only
+   * for a seat logged in, or a second screen of one, in a room kept for play over days, on a room server
+   * given the keys to send notices with.
+   */
+  push?: PushOffer;
+}
+
+/** How long a room kept for play over days stays once the last person has left. Counted afresh each time someone comes in. */
+export interface KeptRooms {
+  days: number;
+}
+
+/** How a browser is subscribed to a room server's notices. */
+export interface PushOffer {
+  /** The room server's public key (VAPID), in base64url. */
+  key: string;
 }
 
 /**
@@ -396,6 +578,11 @@ export interface SeenMessage {
  *   gone, so do not reconnect
  * - idle: no active came for IDLE_SECONDS (the page was left alone), or the hello's idleMs was that
  *   long. Do not reconnect on your own; reconnect once the person asks to
+ * - handheld-unknown: the code a phone said hello with was not shown by anyone, has run out or was let
+ *   go of, or, for a second screen, the userId is not that of whoever showed it. Do not reconnect
+ * - handheld-used: another phone came by the code first. Do not reconnect
+ * - handheld-gone: the code the phone came in by was let go of, or ran out, while it was in the room, or
+ *   the phone came in by it again under another user id. Do not reconnect
  */
 export const ERROR_CODES = [
   'protocol-mismatch',
@@ -411,6 +598,9 @@ export const ERROR_CODES = [
   'expelled',
   'room-deleted',
   'idle',
+  'handheld-unknown',
+  'handheld-used',
+  'handheld-gone',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -680,6 +870,12 @@ export interface VoiceRefusal {
 export interface CreateRoomRequest {
   name: string;
   password?: string;
+  /**
+   * Has the room kept for play over days (KeptRooms). Refused with 409 kept-rooms-full where the room
+   * server keeps as many as it may, in all or for whoever makes the room, and where it keeps none
+   * (AuthConfigResponse without keptRooms).
+   */
+  kept?: true;
 }
 
 /** The answer to POST /v1/rooms (201). */
@@ -696,8 +892,10 @@ export interface RoomSummary {
   roomId: string;
   name: string;
   hasPassword: boolean;
-  /** How many people are in it now. */
+  /** How many people are in it now. The second screens of those in it (HandheldWay) are left out. */
   members: number;
+  /** True for a room kept for play over days (missing otherwise). */
+  kept?: true;
   /**
    * True when whoever got the list with an access token is a GM of this room (missing otherwise).
    * A room that can be deleted with DELETE /v1/rooms/:roomKey.
@@ -824,6 +1022,8 @@ export interface UploadCompleteRequest {
 /** GET /v1/auth/config: the login providers. When empty, neither login nor rooms can be used on this server. */
 export interface AuthConfigResponse {
   providers: 'discord'[];
+  /** Where rooms can be kept for play over days: how long they stay. Missing where they cannot. */
+  keptRooms?: KeptRooms;
 }
 
 /**
@@ -935,6 +1135,50 @@ export const AUTHORITY_ONLY_EVENTS: readonly string[] = [
   AuthorityEvent.EXPEL_REJECTED,
   AuthorityEvent.BARRED_MEMBERS,
 ];
+
+/**
+ * Events between the seats that the server passes on only from and to the seats that may send and hear
+ * them. It keeps none of them, and writes none of them in its log. One that a rule below does not let
+ * through reaches nobody, and nothing is said of it.
+ *
+ * - SAFETY_SIGNAL: { signal }, one of SAFETY_SIGNALS. From a GM or a player, to everyone but the seat
+ *   that gave it. Nobody is told who gave it: its sendFrom, and the from of the batch it comes in, are
+ *   AUTHORITY_PEER_ID. One user id may give one every SAFETY_SIGNAL_SECONDS
+ * - SAFETY_RESUME: {}. From a GM, or from a player while no GM is in the room
+ * - SAFETY_LINES_ASKED: {}. From a GM
+ * - HANDOUT_BACK: { role, kept }, addressed to one seat. role is the identifier of a HANDOUT_ROLE_ALIAS.
+ *   From a GM; from whoever has the role (its seat) to a GM; and from one seat to another of the same
+ *   user id
+ * - HANDOUT_KEPT: { role, kept }, addressed to one seat. From a GM to a GM
+ * - HANDOUT_ASKED: {}, addressed to one seat. From a GM or a player
+ * - HANDOUT_CHOSEN: { role }, addressed to one seat. From a player to a GM
+ * - STAGE_LEFT: { step, left }. From a GM
+ * - STAGE_TALK: { users }, addressed to one seat. From a player to a GM
+ * - HANDHELD_HELLO: { code, pass, userId } and HANDHELD_ANSWER: { isLetIn, reason }, addressed to one
+ *   seat. From any seat
+ *
+ * Which seat hears what is in fixtures/events.json (relays).
+ */
+export const SeatEvent = {
+  SAFETY_SIGNAL: 'SAFETY_SIGNAL',
+  SAFETY_RESUME: 'SAFETY_RESUME',
+  SAFETY_LINES_ASKED: 'SAFETY_LINES_ASKED',
+  HANDOUT_BACK: 'HANDOUT_BACK',
+  HANDOUT_KEPT: 'HANDOUT_KEPT',
+  HANDOUT_ASKED: 'HANDOUT_ASKED',
+  HANDOUT_CHOSEN: 'HANDOUT_CHOSEN',
+  STAGE_LEFT: 'STAGE_LEFT',
+  STAGE_TALK: 'STAGE_TALK',
+  HANDHELD_HELLO: 'HANDHELD_HELLO',
+  HANDHELD_ANSWER: 'HANDHELD_ANSWER',
+} as const;
+
+/** What a SAFETY_SIGNAL asks of the table: to stop, to go more lightly, or to rest. */
+export const SAFETY_SIGNALS = ['stop', 'soften', 'rest'] as const;
+export type SafetySignal = (typeof SAFETY_SIGNALS)[number];
+
+/** How long one user id waits between one SAFETY_SIGNAL and the next (in seconds). One sent sooner reaches nobody. */
+export const SAFETY_SIGNAL_SECONDS = 30;
 
 /**
  * Asks the server to roll dice. Axe prepares the result line (alias 'chat') in the same form as when
@@ -1198,16 +1442,17 @@ export const CONCEALED_PLACE = 'concealed';
 export const CHARACTER_HAND_MARK = '@';
 
 /**
- * The room's settings (the Config object) only a GM may change. Each is on only as '1', and off as
- * anything else or when missing. When anyone else writes Config with a value of these other than the
- * stored one, the stored one is put back and AUTHORITATIVE_OBJECT comes back (in a new Config, they
- * are taken out). Anyone else's delete of Config while one is on is refused.
+ * The room's settings (the Config object) only a GM may change. Those the server reads are on only as
+ * '1', and off as anything else or when missing. When anyone else writes Config with a value of these
+ * other than the stored one, the stored one is put back and AUTHORITATIVE_OBJECT comes back (in a new
+ * Config, they are taken out). Anyone else's delete of Config while one has a value is refused.
  *
  * - _plOwnPiecesOnly: a player may change a character's owner only from themselves, or from nobody to
  *   themselves where isNpc is not true, may not change isNpc, and may delete only a character of
  *   their own or nobody's without isNpc
  * - _guestReactions: guests may make their own CHAT_REACTION_ALIAS records
- * - _boardByMaster and _plMakesNothing: kept for the GM alone, and not checked otherwise
+ * - _boardByMaster, _plMakesNothing, _safetySignal and _yokiLink: kept for the GM alone, and not read
+ *   otherwise
  */
 export const CONFIG_IDENTIFIER = 'Config';
 export const CONFIG_ALIAS = 'config';
@@ -1216,7 +1461,53 @@ export const PLAY_LIMIT_ATTRIBUTES = [
   '_boardByMaster',
   '_plMakesNothing',
   '_guestReactions',
+  '_safetySignal',
+  '_yokiLink',
 ] as const;
+
+/**
+ * The kinds only a GM makes, changes and deletes, and everyone is sent: a role of a scenario, and the
+ * steps a session is run through by the clock. Of a role the server reads seat alone, the user id of
+ * whoever has it (right under syncData), for HANDOUT_BACK. Its back is no part of it: Axe sends that from
+ * seat to seat (SeatEvent), and the server never keeps it.
+ */
+export const HANDOUT_ROLE_ALIAS = 'handout-role';
+export const STAGE_PLAN_ALIAS = 'stage-plan';
+
+/**
+ * The kind of one thing the table agreed to leave out or to pass over lightly (words and treatment, right
+ * under syncData). GMs and players make them, nobody changes one once it is made, and only a GM deletes
+ * one. Nobody is told who made one: the UPDATE of a new one comes from AUTHORITY_PEER_ID, in a batch of its
+ * own.
+ */
+export const SAFETY_LINE_ALIAS = 'safety-line';
+
+/**
+ * The kinds of the dates offered for the next session, and of what one person says of them (under the
+ * poll). Both are sent to everyone, and their fields are in attributes. A guest writes neither.
+ *
+ * - A poll's settled, the date settled on, and its starter, the user id of whoever asked, are changed only
+ *   by that starter and GMs. From anyone else they are put back, and the rest is taken
+ * - An answer is made, changed and deleted only by the person its userId names and GMs, and by any player
+ *   while that person is not in the room. A player may so put their own user id in place of that of
+ *   someone who is not in the room
+ */
+export const SCHEDULE_POLL_ALIAS = 'schedule-poll';
+export const SCHEDULE_ANSWER_ALIAS = 'schedule-answer';
+
+/**
+ * The kinds the server reads to tell someone of their turn, and of a vote or a roll call that asks them,
+ * while their page is closed (PushRequest). Anyone but a guest writes them. Their fields are right under
+ * syncData.
+ *
+ * - Of the turn: turnStart, the identifier of the character whose turn began, `@` and when it did (Unix
+ *   milliseconds), and turnHours, how many hours a turn is given (0 or missing for no limit)
+ * - Of a vote: voteId, which goes up with each one, voteTitle, and targetPeerId, the peer ids of those
+ *   asked. Someone is asked by the peer id of the seat they sent PushRequest from, the digest at the end
+ *   of a phone's left out
+ */
+export const TURN_STATE_ALIAS = 'TurnState';
+export const VOTE_ALIAS = 'Vote';
 
 /**
  * The kind of object kept only while connected. It is held only while the person with its

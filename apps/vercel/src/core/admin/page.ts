@@ -1269,6 +1269,7 @@ const SCRIPT = `
         h('td', null, keyText(room.roomKey)),
         h('td', { className: 'num' }, room.members),
         h('td', { className: 'nowrap' }, room.hasPassword ? 'あり' : ''),
+        h('td', { className: 'nowrap' }, room.kept ? 'はい' : ''),
         h('td', null, time(room.createdAt)),
         h('td', null, mono(discordId)),
         h('td', null, mono(creator.address)),
@@ -1542,10 +1543,10 @@ const SCRIPT = `
   function iso(ms) { return ms === null || ms === undefined ? '' : new Date(ms).toISOString(); }
 
   function saveRooms() {
-    saveCsv('rooms', ['名前', 'ID', '鍵', '人数', 'パスワード', '作った時刻', '作った人のDiscord ID', '作った人のIPアドレス'],
+    saveCsv('rooms', ['名前', 'ID', '鍵', '人数', 'パスワード', '置き卓', '作った時刻', '作った人のDiscord ID', '作った人のIPアドレス'],
       shownRooms().map(function (room) {
         var creator = room.creator || {};
-        return [room.name, room.roomId, room.roomKey, room.members, room.hasPassword ? 'あり' : '', iso(room.createdAt), creator.discordId, creator.address];
+        return [room.name, room.roomId, room.roomKey, room.members, room.hasPassword ? 'あり' : '', room.kept ? 'はい' : '', iso(room.createdAt), creator.discordId, creator.address];
       }));
   }
   function saveActivity() {
@@ -2537,7 +2538,7 @@ const BODY = `
                 </div>
                 <div class="scroll"><table>
                   <thead><tr><th class="pick"><input type="checkbox" id="rooms-all" aria-label="表示している部屋をすべて選ぶ"></th>
-                    <th>名前</th><th>ID</th><th>鍵</th><th class="num">人数</th><th>パスワード</th><th>作った<wbr>時刻</th>
+                    <th>名前</th><th>ID</th><th>鍵</th><th class="num">人数</th><th>パスワード</th><th>置き卓</th><th>作った<wbr>時刻</th>
                     <th>作った人の<wbr>Discord ID</th><th>作った人の<wbr>IPアドレス</th><th></th></tr></thead>
                   <tbody id="rooms-body"></tbody>
                 </table></div>

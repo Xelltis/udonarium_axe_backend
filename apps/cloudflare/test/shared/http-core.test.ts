@@ -81,6 +81,8 @@ const appOf = (backend: ServerBackend, roomStorageLimitBytes: number | null = nu
       roomStorageLimitBytes,
       contactUrl: null,
       roomRetentionSeconds: 3600,
+      kept: null,
+      push: null,
       voice: null,
       transcription: null,
     });

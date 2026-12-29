@@ -21,6 +21,7 @@ export const SERVER_PATHS = [
   '/v1/login/*',
   '/v1/contact',
   '/internal/sweep',
+  '/internal/notices',
   '/admin',
   '/admin/*',
 ];
@@ -36,6 +37,11 @@ export interface ServerAppOptions {
    * swept a little while ago.
    */
   sweep: (config: VercelServerConfig, keyed: boolean) => Promise<Swept | null>;
+  /**
+   * Tells those whose page is closed what is due in the rooms nobody is in, for a cron that comes more
+   * often than the sweep. Returns in how many rooms, or null when it was done a little while ago.
+   */
+  tell: (config: VercelServerConfig, keyed: boolean) => Promise<number | null>;
 }
 
 type ServerAppEnv = ServerEnv & { Variables: { config: VercelServerConfig } };
@@ -59,16 +65,23 @@ export const serverApp = (options: ServerAppOptions): Hono<ServerAppEnv> => {
   app.route('/v1', serverRoutes());
   // The operator's dashboard. Only when ADMIN_DISCORD_IDS is set.
   app.route('/admin', adminRoutes());
-  // The sweep Vercel Cron calls. When CRON_SECRET is set, checks the Authorization Vercel adds.
-  // Without it anyone can call, so the sweep runs only once in a while.
+  // What Vercel Cron calls. When CRON_SECRET is set, checks the Authorization Vercel adds. Without it
+  // anyone can call, so each runs only once in a while.
+  app.use('/internal/*', async (c, next) => {
+    const { cronSecret } = c.get('config');
+    const authorization = c.req.header('Authorization') ?? '';
+    if (cronSecret && !sameText(authorization, `Bearer ${cronSecret}`)) return c.body(null, 401);
+    return next();
+  });
   app.get('/internal/sweep', async (c) => {
     const config = c.get('config');
-    const authorization = c.req.header('Authorization') ?? '';
-    if (config.cronSecret && !sameText(authorization, `Bearer ${config.cronSecret}`)) {
-      return c.body(null, 401);
-    }
     const swept = await options.sweep(config, config.cronSecret !== null);
     return swept ? c.json(swept) : c.body(null, 429);
+  });
+  app.get('/internal/notices', async (c) => {
+    const config = c.get('config');
+    const rooms = await options.tell(config, config.cronSecret !== null);
+    return rooms === null ? c.body(null, 429) : c.json({ rooms });
   });
   return app;
 };

@@ -2,13 +2,14 @@ import type { WebSocket } from 'ws';
 
 import { COME_BACK_CODE, PING, PONG } from '../../../contracts/protocol.js';
 import type { Ban, VoiceAllowance } from '../../core/moderation/bans.js';
-import { expiryKeyOf, readRoomMeta, roomKeysOf } from './keys.js';
+import { expiryKeyOf, readRoomMeta, roomKeysOf, tellingKeyOf } from './keys.js';
 import type {
   BanControl,
   Control,
   Inbound,
   Outbound,
   OwnerControl,
+  PushControl,
   Relay,
   SpeechControl,
   VoiceControl,
@@ -247,6 +248,37 @@ export class RoomRuntime {
     }
     const relay = this.relay as Relay;
     await relay.publish(relay.banControlOf(roomKey), { t: 'ban', ban });
+  }
+
+  /**
+   * Has the address with that token told of the room no more: here when this instance is the owner, or
+   * else by asking the owner. With no owner, it is taken out of Redis, where the next owner reads it.
+   */
+  async stopPush(roomKey: string, token: string): Promise<void> {
+    const open = await this.openRoom(roomKey);
+    if (open && !open.isReleased) {
+      open.engine.notices.forget((address) => address.token === token);
+      await open.written();
+      return;
+    }
+    const relay = this.relay as Relay;
+    const control: PushControl = { t: 'stop', token };
+    if ((await relay.publish(relay.pushControlOf(roomKey), control)) > 0) return;
+    await this.deps.redis.hDel(roomKeysOf(this.deps.key, roomKey).push, token);
+  }
+
+  /**
+   * Tells those whose page is closed what is due in a room, as its owner does while people are in it.
+   * Nothing when another instance is the owner, which looks by itself. Lets the room go once it is told.
+   */
+  async tellDue(roomKey: string): Promise<void> {
+    const claim = await this.claim(roomKey);
+    if (!('room' in claim)) return;
+    const { room } = claim;
+    if (room.push()) room.engine.notices.tellDue();
+    else await this.deps.redis.zRem(tellingKeyOf(this.deps.key), roomKey);
+    await room.engine.notices.settled();
+    if (room.size === 0) await room.release();
   }
 
   /**
@@ -505,6 +537,9 @@ export class RoomRuntime {
       room.engine.allowVoice(voice)
     );
     await relay.subscribe<SpeechControl>(relay.speechControlOf(room.roomKey), (control) => room.speech(control));
+    await relay.subscribe<PushControl>(relay.pushControlOf(room.roomKey), ({ token }) =>
+      room.engine.notices.forget((address) => address.token === token)
+    );
   }
 
   /** Stepped down as owner. Has the WebSockets that landed on other instances reconnect. */
@@ -516,6 +551,7 @@ export class RoomRuntime {
     await relay.unsubscribe(relay.banControlOf(room.roomKey));
     await relay.unsubscribe(relay.voiceControlOf(room.roomKey));
     await relay.unsubscribe(relay.speechControlOf(room.roomKey));
+    await relay.unsubscribe(relay.pushControlOf(room.roomKey));
     if (room.remotes.length > 0) await relay.publish(relay.controlOf(room.roomKey), { t: 'moved' });
   }
 }

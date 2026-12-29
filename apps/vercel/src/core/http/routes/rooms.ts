@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { maxLength, minLength, nullish, object, pipe, safeParse, string } from 'valibot';
+import { boolean, maxLength, minLength, nullish, object, pipe, safeParse, string } from 'valibot';
 
 import { MAX_PASSWORD_LENGTH, MAX_ROOM_NAME_LENGTH } from '../../../../contracts/protocol.js';
 import type { CreateRoomResponse, RoomListResponse, RoomResponse } from '../../../../contracts/protocol.js';
@@ -26,6 +26,7 @@ const BASE62 = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const createSchema = object({
   name: pipe(string(), minLength(1), maxLength(MAX_ROOM_NAME_LENGTH)),
   password: nullish(pipe(string(), maxLength(MAX_PASSWORD_LENGTH))),
+  kept: nullish(boolean()),
 });
 
 const randomRoomKey = (): string =>
@@ -68,7 +69,8 @@ roomRoutes.get('/:roomKey', async (c) => {
 /**
  * Makes a room. Only someone logged in can make one, and whoever makes it becomes GM. 503 when no
  * login is set up. A sender or account the operator banned cannot make one, even with a token still
- * good, on any instance from the moment of the ban.
+ * good, on any instance from the moment of the ban. One to be kept for play over days is made only while
+ * there is a place for it, and is not made as another where the room server keeps none.
  */
 roomRoutes.post('/', async (c) => {
   const { backend, config } = c.var;
@@ -85,6 +87,10 @@ roomRoutes.post('/', async (c) => {
   const roomKey = randomRoomKey();
   const roomId = randomRoomId();
   const { name } = parsed.output;
+  const kept = parsed.output.kept ? { limits: config.kept } : null;
+  if (kept && !(kept.limits && (await backend.lobby.keep(roomKey, claims.sub, kept.limits)))) {
+    return fail(c, 409, 'kept-rooms-full');
+  }
   await backend.rooms.create({
     roomKey,
     roomId,
@@ -93,6 +99,7 @@ roomRoutes.post('/', async (c) => {
     creatorUserId: claims.uid,
     host: new URL(c.req.url).host,
     creator: { accountKey: claims.sub, address: backend.addressOf(c.req.raw) },
+    ...(kept?.limits ? { kept: { days: kept.limits.days } } : {}),
   });
   note(c, { kind: 'room', accountKey: claims.sub, name: claims.name, roomKey, detail: name });
   return c.json<CreateRoomResponse>({ roomKey, roomId }, 201);
@@ -110,6 +117,22 @@ roomRoutes.delete('/:roomKey', async (c) => {
   const result = await backend.rooms.remove(roomKey, claims.uid);
   if (result === 'not-found') return fail(c, 404, 'room-not-found');
   if (result === 'not-game-master') return fail(c, 403, 'not-game-master');
+  return c.body(null, 204);
+});
+
+/** What the URL a notice is stopped at ends in: 32 random bytes in base64url. */
+const PUSH_TOKEN = /^[\w-]{43}$/;
+
+/**
+ * Has a browser told of the room no more: the stop of a PushNotice, which only that browser was sent. It
+ * is asked for by the browser itself with no page open, so it takes no other token, and it answers the
+ * same whether or not there was anything to stop.
+ */
+roomRoutes.post('/:roomKey/push/:token/stop', async (c) => {
+  const { roomKey, token } = c.req.param();
+  if (!ROOM_KEY.test(roomKey) || !PUSH_TOKEN.test(token)) return fail(c, 400, 'invalid-id');
+  if (!(await c.var.backend.limit(c.req.raw, 'read'))) return fail(c, 429, 'rate-limited');
+  await c.var.backend.rooms.stopPush(roomKey, token);
   return c.body(null, 204);
 });
 

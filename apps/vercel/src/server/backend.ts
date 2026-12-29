@@ -113,6 +113,7 @@ export const vercelBackend = (deps: ServerDeps): ServerBackend => {
       },
       all: async () => live(await lobby.all()),
       occupied: () => lobby.occupied(),
+      keep: (roomKey, accountKey, limits) => lobby.keep(roomKey, accountKey, limits),
     },
     rooms: {
       create: async (init) => {
@@ -125,6 +126,7 @@ export const vercelBackend = (deps: ServerDeps): ServerBackend => {
             name: init.name,
             hasPassword,
             members: 0,
+            ...(init.kept ? { kept: true } : {}),
           },
           init.creator
         );
@@ -169,6 +171,7 @@ export const vercelBackend = (deps: ServerDeps): ServerBackend => {
         if (!(await readRoomMeta(redis, key, roomKey))) return [];
         return (await redis.hVals(roomKeysOf(key, roomKey).seats)).map((value) => JSON.parse(value) as Seat);
       },
+      stopPush: (roomKey, token) => runtime.stopPush(roomKey, token),
       expel: (roomKey, ban) => runtime.expel(roomKey, ban),
       allowVoice: (roomKey, voice) => runtime.allowVoice(roomKey, voice),
       /**
@@ -223,7 +226,7 @@ export const storelessBackend = (upgrades: Upgrades): ServerBackend => {
     addressOf: clientIpOf,
     limit: async () => true,
     // The operator's dashboard answers 503 without login, so it asks nothing of these.
-    lobby: { list: async () => [], find: async () => null, all: none, occupied: none },
+    lobby: { list: async () => [], find: async () => null, all: none, occupied: none, keep: none },
     rooms: {
       create: none,
       admitSpeech: none,
@@ -233,6 +236,8 @@ export const storelessBackend = (upgrades: Upgrades): ServerBackend => {
       canUpload: async () => 'room-not-found',
       canDiscard: async () => 'room-not-found',
       seats: none,
+      // There are no rooms, so there is nothing to stop.
+      stopPush: async () => undefined,
       expel: none,
       allowVoice: none,
       // Without Redis there is no login, so the voice routes answer before they get here.

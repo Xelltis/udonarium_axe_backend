@@ -1,15 +1,18 @@
 import {
   array,
   boolean,
+  check,
   custom,
   finite,
   gtValue,
+  integer,
   literal,
   ltValue,
   maxLength,
   maxValue,
   minLength,
   minValue,
+  nullable,
   nullish,
   number,
   object,
@@ -23,12 +26,17 @@ import {
 import type { InferOutput } from 'valibot';
 
 import {
+  HANDHELD_CODE,
+  HANDHELD_WAYS,
+  MAX_HANDHELD_PASS_LENGTH,
   MAX_OBJECT_VERSION,
   MAX_PASSWORD_LENGTH,
+  MAX_PUSH_ENDPOINT_LENGTH,
   MAX_ROLL_ALIKE,
   MAX_ROLL_COMMAND_LENGTH,
   MAX_ROLL_TARGET_NAME_LENGTH,
   PEER_ROLES,
+  PUSH_KINDS,
   TRANSCRIPTION_LANGUAGE,
 } from '../../../contracts/protocol.js';
 
@@ -56,7 +64,37 @@ export const helloSchema = object({
   accessToken: nullish(string()),
   invite: nullish(string()),
   idleMs: nullish(pipe(number(), finite(), minValue(0))),
+  // A code of another form is one nobody shows, which is what the phone is told.
+  handheld: nullish(
+    object({
+      code: pipe(string(), maxLength(64)),
+      pass: pipe(string(), minLength(1), maxLength(MAX_HANDHELD_PASS_LENGTH)),
+    })
+  ),
 });
+
+const hourSchema = pipe(number(), integer(), minValue(0), maxValue(23));
+
+/** Has a browser told of the room. The keys are those of its subscription: a point on P-256, and 16 bytes. */
+const pushSchema = pipe(
+  object({
+    type: literal('push'),
+    endpoint: pipe(string(), regex(/^https:\/\//), maxLength(MAX_PUSH_ENDPOINT_LENGTH)),
+    keys: nullable(
+      object({ p256dh: pipe(string(), regex(/^[\w-]{87}$/)), auth: pipe(string(), regex(/^[\w-]{22}$/)) })
+    ),
+    wishes: nullish(
+      object({
+        kinds: pipe(array(picklist(PUSH_KINDS)), maxLength(PUSH_KINDS.length)),
+        quietFrom: hourSchema,
+        quietTo: hourSchema,
+        zone: pipe(string(), maxLength(64)),
+        words: boolean(),
+      })
+    ),
+  }),
+  check(({ keys, wishes }) => keys === null || !!wishes, 'wishes are left out only with keys null')
+);
 
 export const clientMessageSchema = variant('type', [
   helloSchema,
@@ -77,6 +115,13 @@ export const clientMessageSchema = variant('type', [
     tab: nullish(identifierSchema),
     language: nullish(pipe(string(), regex(TRANSCRIPTION_LANGUAGE))),
   }),
+  object({
+    type: literal('handheld'),
+    code: pipe(string(), regex(HANDHELD_CODE)),
+    way: picklist(HANDHELD_WAYS),
+    on: boolean(),
+  }),
+  pushSchema,
 ]);
 
 /** A GM's request to change the room's transcription. */

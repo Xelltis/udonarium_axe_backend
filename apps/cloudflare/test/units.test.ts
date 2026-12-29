@@ -126,6 +126,8 @@ describe('parseConfig', () => {
     expect(parseConfig(valid)).toEqual({
       allowedOrigins: ['https://a.example', 'https://b.example'],
       roomRetentionSeconds: 24 * 60 * 60,
+      kept: null,
+      push: null,
       login: null,
       admin: null,
       adminWebhook: null,

@@ -28,6 +28,9 @@ describe('a room kept in Redis', () => {
     expect(locked?.password && verifyPassword('wrong', locked.password)).toBe(false);
     expect(open).toEqual({
       roomKey: 'open',
+      name: 'room',
+      kept: null,
+      pushLate: '',
       password: null,
       host: 'backend.example',
       voice: { call: true, transcription: true },

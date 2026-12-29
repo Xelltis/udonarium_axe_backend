@@ -45,6 +45,21 @@ declare namespace Cloudflare {
     ADMIN_WEBHOOK_URL?: string;
     /** The time from the last person leaving until the room is deleted. */
     ROOM_RETENTION_HOURS: string;
+    /** How many days a room kept for play over days stays once the last person has left. Without it, there are none. */
+    KEPT_ROOM_DAYS?: string;
+    /** How many rooms are kept for play over days at once. 50 when unset. */
+    KEPT_ROOM_LIMIT?: string;
+    /** How many of them one account may make. 3 when unset. */
+    KEPT_ROOMS_PER_ACCOUNT?: string;
+    /**
+     * The public key notices of those rooms are sent with, in base64url. With it, VAPID_PRIVATE_KEY and
+     * VAPID_SUBJECT set, people are told of a room kept for play over days while their page is closed.
+     */
+    VAPID_PUBLIC_KEY?: string;
+    /** The private key of the pair, in base64url (set as a secret). */
+    VAPID_PRIVATE_KEY?: string;
+    /** Where a push service can reach whoever runs the Worker: a mailto: or an https: URL. */
+    VAPID_SUBJECT?: string;
     /** Workers AI, which turns the call's speech into text. */
     AI: Ai;
     /** The Realtime SFU app's id. With it and REALTIME_SFU_APP_SECRET set, rooms carry a voice call. */

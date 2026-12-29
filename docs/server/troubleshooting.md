@@ -54,6 +54,7 @@ Workerの画面の**Deployments**から**View build history**を開き、失敗�
   `ACCESS_CONTROL_ALLOW_ORIGIN`の形が違う（`https://`が抜けているなど）ときは、ここではなく、Axeからの要求が`403 origin-not-allowed`で断られます。
 - Vercel版で、RedisかBlobのストアがつながっていない（`REDIS_URL`か`KV_URL`、`BLOB_STORE_ID`が無い）。
 - 通話と文字起こしの組（`REALTIME_SFU_APP_ID`と`REALTIME_SFU_APP_SECRET`、TURNの2つ、Workers AIの2つ）の片方だけが入っている。`TRANSCRIPTION_MINUTES_PER_DAY`が整数でない。
+- `KEPT_ROOM_DAYS`・`KEPT_ROOM_LIMIT`・`KEPT_ROOMS_PER_ACCOUNT`が1以上の整数でない。`VAPID_`で始まる3つの一部だけが入っているか、鍵の形が違う（公開鍵と秘密鍵を入れ違えたときも）。
 
 直したあとは、Cloudflare版はシークレットの画面で**Deploy**を、Vercel版は**Redeploy**を押します（→ [設定項目](/server/configuration)）。
 
@@ -88,6 +89,9 @@ Axeの画面や、開発者ツールの**コンソール**に出た理由を、�
 | `unauthorized`           | アクセストークンが切れたか、無効。Axeがトークンを替えてつなぎ直す。繰り返すなら、ログインし直す                                                                                                                                         |
 | `banned`                 | 運営する人が、送信元のIPアドレスかDiscordのアカウントをBANした。Axeはつなぎ直さない（→ [管理画面とBAN](/operate/admin)）                                                                                                                |
 | `expelled`               | 部屋のGMが退室させたか、入室を断っている。また入れるようにするのは、その部屋のGM（→ [退室させる](/server/#退室させる)）                                                                                                                 |
+| `handheld-unknown`       | スマホで読んだコードが、期限切れか、取り消されている。パソコンで新しいコードを出して読み直す                                                                                                                                            |
+| `handheld-used`          | そのコードは、先に別のスマホが読んでいる。心当たりが無ければ、パソコンでコードを取り消してから、新しいコードを出す                                                                                                                      |
+| `handheld-gone`          | 入っていたスマホのコードが取り消されたか、読んでから24時間たった。続けるなら、新しいコードを読む                                                                                                                                        |
 | `bad-message`            | 送ったものが読めなかったか、ほかの人のピアIDを名乗った                                                                                                                                                                                  |
 | `too-many-messages`      | 短いあいだに送りすぎた。ふつうに遊んでいて起きるなら、[Issues](https://github.com/Xelltis/udonarium_axe_backend/issues)で知らせてください                                                                                               |
 
@@ -126,6 +130,14 @@ Vercel版では、数分ごとに部屋のサーバーが接続を閉じて、Ax
 
 - **Cloudflare版**：部屋ごとのアラームで、時間になると消します。
 - **Vercel版**：部屋の一覧を取る・部屋を作る・部屋に入るのついでと、1日1回のVercel Cronで消します。そのため、消えるのが1日ほど遅れることがあります。
+
+## 置き卓と通知
+
+- **Axeに置き卓の選択肢が出ない**：`KEPT_ROOM_DAYS`が入っているかを確かめます。`https://<部屋のサーバー>/v1/auth/config`をAxeのページから開いたときの答えに、`keptRooms`があれば入っています。Axeはv1.98.0から要ります。
+- **`kept-rooms-full`で作れない**：サーバー全体か、そのアカウントの置き卓の数が上限に達しています。使っていない置き卓を削除するか、`KEPT_ROOM_LIMIT`か`KEPT_ROOMS_PER_ACCOUNT`を増やします（→ [設定項目](/server/configuration#置き卓)）。
+- **通知が届かない**：通知は、置き卓でだけ、ログインしている人にだけ、部屋のどの席からも抜けているあいだにだけ送ります。スマホを2つ目の画面にしているあいだも、部屋にいるものとして扱います。iPhoneとiPadでは、Axeをホーム画面に追加して開かないと、ブラウザが通知を受けられません。
+- **ログに`A push service did not take a notice:`と出る**：通知を届けるサービスが断りました。続く数が`401`か`403`なら、`VAPID_`の3つを見直します。公開鍵と秘密鍵は、一緒に作った組でなければなりません。
+- **時間を過ぎた手番の通知が遅い**：Vercel版では、部屋にだれもいないあいだは遅れます（→ [通知の遅れを縮める](/server/configuration#通知の遅れを縮める-任意)）。
 
 ## 通話と文字起こし
 

@@ -12,6 +12,7 @@ import type { KeyOf, Redis } from '../redis.js';
 //   r:<key>:ctl    The instances with a WebSocket for the room listen. The owner changes, the room
 //                  was deleted.
 //   r:<key>:own    The owner alone listens. Delete the room, or close the seats a ban covers.
+//   r:<key>:told   The owner alone listens. Tell an address of the room no more.
 //   r:<key>:speech The owner alone listens. Write what the transcription heard, or turn it off.
 //   i:<ID>         The mark that an instance is alive. Extended every HEARTBEAT_MS.
 //
@@ -56,6 +57,12 @@ export interface BanControl {
 export interface VoiceControl {
   t: 'voice';
   voice: VoiceAllowance;
+}
+
+/** To the owner alone: has the address with that token told of the room no more. */
+export interface PushControl {
+  t: 'stop';
+  token: string;
 }
 
 /**
@@ -113,6 +120,8 @@ export class Relay {
   voiceControlOf = (roomKey: string) => this.key('r', roomKey, 'call');
   /** Heard by the owner alone, for the transcription. Kept apart from ownerControlOf for the same reason. */
   speechControlOf = (roomKey: string) => this.key('r', roomKey, 'speech');
+  /** Heard by the owner alone, for the addresses told no more. Kept apart from ownerControlOf for the same reason. */
+  pushControlOf = (roomKey: string) => this.key('r', roomKey, 'told');
   aliveOf = (instance: string) => this.key('i', instance);
 
   /**
@@ -160,7 +169,7 @@ export class Relay {
   /** Sends. Returns how many instances got it. When it is sent in parts, the count for the last part. */
   async publish(
     channel: string,
-    message: Inbound | Outbound | Control | OwnerControl | BanControl | VoiceControl | SpeechControl
+    message: Inbound | Outbound | Control | OwnerControl | BanControl | VoiceControl | PushControl | SpeechControl
   ): Promise<number> {
     const bytes = Buffer.from(encode(message));
     if (bytes.byteLength <= PART_BYTES) return this.redis.publish(channel, bytes);

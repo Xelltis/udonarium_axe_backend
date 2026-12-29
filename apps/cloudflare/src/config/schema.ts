@@ -7,7 +7,9 @@ import {
   adminStorageAlertValid,
   adminWebhookValid,
 } from '../core/config/admin';
+import { keptEntries, keptRoomsValid } from '../core/config/kept';
 import { loginComplete, loginEntries, sessionSecretLongEnough } from '../core/config/login';
+import { pushEntries, pushKeysValid } from '../core/config/push';
 import { roomStorageEntries, roomStorageValid } from '../core/config/rooms';
 import { transcriptionEntries, transcriptionMinutesValid } from '../core/config/transcription';
 import { voiceApiUrlValid, voiceEntries, voicePairsComplete } from '../core/config/voice';
@@ -19,6 +21,8 @@ export const envSchema = pipe(
     ...loginEntries,
     ...adminEntries,
     ...roomStorageEntries,
+    ...keptEntries,
+    ...pushEntries,
     ...voiceEntries,
     ...transcriptionEntries,
     TRANSCRIPTION_MODEL_URL: optional(string()),
@@ -29,6 +33,8 @@ export const envSchema = pipe(
   adminWebhookValid(),
   adminStorageAlertValid(),
   roomStorageValid(),
+  keptRoomsValid(),
+  pushKeysValid(),
   adminContactValid(),
   voicePairsComplete(),
   voiceApiUrlValid(),

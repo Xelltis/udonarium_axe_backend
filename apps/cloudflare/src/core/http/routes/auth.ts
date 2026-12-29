@@ -125,7 +125,11 @@ loginRoutes.get(
 /** What Axe calls. Taken only from allowed Origins. */
 export const authRoutes = new Hono<ServerEnv>();
 
-authRoutes.get('/config', (c) => c.json<AuthConfigResponse>({ providers: c.var.config.login ? ['discord'] : [] }));
+authRoutes.get('/config', (c) => {
+  const { login, kept } = c.var.config;
+  if (!login) return c.json<AuthConfigResponse>({ providers: [] });
+  return c.json<AuthConfigResponse>({ providers: ['discord'], ...(kept ? { keptRooms: { days: kept.days } } : {}) });
+});
 
 authRoutes.post(
   '/token',

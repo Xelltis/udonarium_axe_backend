@@ -1,14 +1,29 @@
-import type { AssetUploadPolicy, BarredMember, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
+import type {
+  AssetUploadPolicy,
+  BarredMember,
+  HandheldWay,
+  KeptRooms,
+  PeerRole,
+  TranscriptionState,
+} from '../../../contracts/protocol.js';
 import type { BanList, VoiceAllowance } from '../moderation/bans.js';
+import type { HandheldBook } from './handheld.js';
+import type { PushRoom } from './notices.js';
 import type { ObjectIndex } from './object-index.js';
 import type { PasswordHash } from './password.js';
 
 /** The roles that may store an asset in a room. */
 export const UPLOADER_ROLES: readonly PeerRole[] = ['gm', 'pl'];
 
-/** Whether the seat is that account's, seated with one of the roles. */
+/**
+ * Whether the room knows whose the seat is: someone logged in, or a phone let in by a code. Nobody else
+ * may claim its user id.
+ */
+export const isProven = (seat: Seat): boolean => seat.account || seat.handheld !== undefined;
+
+/** Whether the seat is that person's, seated with one of the roles. */
 export const seatedAs = (seat: Seat, userId: string, roles: readonly PeerRole[]): boolean =>
-  seat.account && seat.userId === userId && roles.includes(seat.role);
+  isProven(seat) && seat.userId === userId && roles.includes(seat.role);
 
 /**
  * What is kept for each connection, none until its hello is let in. The room server decides where it
@@ -26,8 +41,13 @@ export interface Seat {
    * guest. Missing for someone not logged in.
    */
   keptRole?: PeerRole;
-  /** Came in logged in. Someone not logged in stays a guest, whose role cannot be changed. */
+  /**
+   * Came in logged in, or as a second screen of someone logged in. The role of anyone else cannot be
+   * changed: a guest, or a player let in as a phone of its own.
+   */
   account: boolean;
+  /** For a phone let in by a code: the code, what it is let in as, and when that ends (Unix milliseconds). */
+  handheld?: { code: string; way: HandheldWay; until: number };
   /** The account (`discord:<ID>`) of someone who came in logged in. The operator's bans go by it. */
   accountKey?: string;
   /** The sender's IP address, as the room server was told it when the connection was made. */
@@ -153,10 +173,23 @@ export interface RoomHost<C extends object> {
   store(): RoomStore;
   readonly roles: RoleBook;
   readonly barred: BarredBook;
+  readonly handhelds: HandheldBook;
   /** The key that checks and makes tokens, or null when login is not set up. */
   sessionSecret(): string | null;
   /** How assets are put, told in welcome. Null when a single PUT can put each kind up to its limit. */
   assetUploadPolicy(): AssetUploadPolicy | null;
+  /** For a room kept for play over days, how long it stays, told in welcome. Null for any other. */
+  kept(): KeptRooms | null;
+  /**
+   * How people are told of the room while their page is closed: only in one kept for play over days, on a
+   * room server given the keys to send notices with. Asked with every line said, so it is held ready.
+   */
+  push(): PushRoom | null;
+  /**
+   * When something is next to be told that way (Unix milliseconds), whether or not anyone is in the room
+   * then, or null when nothing is. RoomEngine's tellDue is to be called then.
+   */
+  tellAt(at: number | null): void;
   /** Someone came in. A check comes by nextCheckAt. */
   occupied(nextCheckAt: number): void;
   /**

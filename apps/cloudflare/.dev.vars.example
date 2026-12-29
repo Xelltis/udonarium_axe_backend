@@ -15,6 +15,15 @@ SESSION_SECRET=
 # ADMIN_STORAGE_ALERT_GB=
 # 1つの部屋に置ける画像と音声の合計（MB）。入れなければ合計の上限は無い
 # ROOM_STORAGE_LIMIT_MB=
+# 置き卓を、最後の1人が抜けてから残す日数。入れなければ置き卓は無い
+# KEPT_ROOM_DAYS=
+# サーバー全体と、1つのアカウントが、同時に置ける置き卓の数（入れなければ50と3）
+# KEPT_ROOM_LIMIT=
+# KEPT_ROOMS_PER_ACCOUNT=
+# 置き卓の通知を送る鍵と連絡先。3つそろえて入れるか、どれも入れないか（鍵は npx web-push generate-vapid-keys で作る）
+# VAPID_PUBLIC_KEY=
+# VAPID_PRIVATE_KEY=
+# VAPID_SUBJECT=
 # BANや緊急停止で断った人に見せる問い合わせ先（https:// のページか mailto:）。入れなければ出さない
 # ADMIN_CONTACT_URL=
 # 通話（試験中）に使うCloudflare RealtimeのSFUのアプリのApp IDとApp Secret。2つそろえて入れるか、どちらも入れないか

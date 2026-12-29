@@ -296,6 +296,8 @@ describe('what was uploaded', () => {
         roomStorageLimitBytes: null,
         contactUrl: null,
         roomRetentionSeconds: 3600,
+        kept: null,
+        push: null,
         voice: null,
         transcription: null,
       });

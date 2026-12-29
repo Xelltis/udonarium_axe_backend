@@ -6,9 +6,11 @@ import type { RoomDurableObject } from '../src/rooms/room';
 import { LOBBY_NAME } from '../src/rooms/lobby';
 import type { LobbyDurableObject } from '../src/rooms/lobby';
 import { ACCESS_TOKEN_SECONDS, signToken } from '../src/core/auth/tokens';
+import { KEPT_ROOM_MAKING_MS } from '../src/core/http/backend';
 import { IDLE_MS, OCCUPIED_CHECK_MS, TOKEN_GRACE_MS } from '../src/core/rooms/limits';
 import { CHUNK_BYTES, RoomStore } from '../src/rooms/store';
 import { writeLegacyRoom } from './rows/legacy';
+import { browserOf } from './shared/push-helpers';
 import { connect, contextOf, createRoom, eventually, join, listRooms, refusalOf } from './shared/room-helpers';
 import { SESSION_SECRET, accessTokenFor } from './shared/helpers';
 import { stubOf } from './cf-helpers';
@@ -256,6 +258,29 @@ const clockOf = (roomKey: string) =>
     alarm: await state.storage.getAlarm(),
   }));
 
+describe('the places for rooms kept for play over days', () => {
+  it('are given up when their room never came to the list', async () => {
+    await runInDurableObject(env.LOBBY.getByName('kept-places'), (lobby: LobbyDurableObject) => {
+      const limits = { days: 30, limit: 2, perAccount: 1 };
+      const summary = { roomId: 'abc', name: 'kept', hasPassword: false, members: 0, kept: true as const };
+      const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      expect(lobby.keep('a', 'discord:1', limits)).toBe(true);
+      expect(lobby.keep('b', 'discord:1', limits)).toBe(false);
+      expect(lobby.keep('b', 'discord:2', limits)).toBe(true);
+      expect(lobby.keep('c', 'discord:3', limits)).toBe(false);
+      lobby.register({ ...summary, roomKey: 'b' });
+
+      now.mockReturnValue(1_000_000 + KEPT_ROOM_MAKING_MS + 1);
+      expect(lobby.keep('c', 'discord:3', limits)).toBe(true);
+      expect(lobby.keep('d', 'discord:4', limits)).toBe(false);
+      expect(lobby.find('b')?.kept).toBe(true);
+      expect(lobby.all().map((room) => room.kept)).toEqual([true]);
+      lobby.remove('b');
+      expect(lobby.keep('d', 'discord:4', limits)).toBe(true);
+    });
+  });
+});
+
 describe('closing the room', () => {
   it('deletes the room once the last one has been gone for the retention', async () => {
     const roomKey = await createRoom();
@@ -280,6 +305,105 @@ describe('closing the room', () => {
     expect(ran).toBe(true);
     expect((await listRooms()).some((room) => room.roomKey === roomKey)).toBe(false);
     expect(await refusalOf(roomKey)).toBe('room-not-found');
+  });
+
+  it('keeps a room made for play over days for its days after the last one leaves, counted afresh each time', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const kept = 'a'.repeat(31) + '1';
+    const init = { roomId: 'abc', name: 'kept', password: '', creatorUserId: 'user-gm', host: 'backend.example' };
+    await stubOf(kept).create({ ...init, roomKey: kept, kept: { days: 7 } });
+    const made = await clockOf(kept);
+    // The days are those of the settings now (30), whatever they were when it was made.
+    expect(made.alarm).toBeGreaterThan(Date.now() + 30 * DAY - 60_000);
+
+    const { client, welcome } = await join(kept, 'alice');
+    expect(welcome.kept).toEqual({ days: 30 });
+    expect((await clockOf(kept)).alarm).toBeLessThan(Date.now() + DAY);
+    client.close();
+    const emptied = await eventually(
+      () => clockOf(kept),
+      (clock) => clock.emptiedAt !== null
+    );
+    expect(emptied.alarm).toBeGreaterThan(Date.now() + 30 * DAY - 60_000);
+    // Once the room server keeps no more of them, the room stays for the days it was made with.
+    const days = await runInDurableObject(stubOf(kept), (instance: RoomDurableObject) => {
+      const room = instance as unknown as { env: Env };
+      const env = room.env;
+      room.env = { ...env, KEPT_ROOM_DAYS: undefined };
+      const left = instance.kept();
+      room.env = env;
+      return left;
+    });
+    expect(days).toEqual({ days: 7 });
+  });
+
+  it('wakes a room nobody is in for a turn past its hours, tells its GM, and goes on keeping it', async () => {
+    const HOUR = 60 * 60 * 1000;
+    const kept = 'a'.repeat(31) + '2';
+    await stubOf(kept).create({
+      roomKey: kept,
+      roomId: 'abc',
+      name: 'kept',
+      password: '',
+      creatorUserId: 'user-gm',
+      host: 'backend.example',
+      kept: { days: 30 },
+    });
+    const { client } = await join(kept, 'gm');
+    const browser = await browserOf();
+    const wishes = { kinds: ['asked'], quietFrom: 0, quietTo: 0, zone: 'UTC', words: false };
+    client.send({ type: 'push', endpoint: 'https://push.example/gm', keys: browser.keys, wishes });
+    const turnStart = `piece1@${Date.now() - 2 * HOUR}`;
+    const turn = { currentIdentifier: 'piece1', turnStart, turnHours: 3 };
+    client.emit([{ eventName: SyncEvent.UPDATE, data: contextOf('TurnState', 1, 0.5, turn, 'TurnState') }]);
+    await client.expectQuiet();
+    // Moving the turn on moves the alarm, while people are in the room too.
+    const sooner = { ...turn, turnHours: 2 + 1 / 60 };
+    client.emit([{ eventName: SyncEvent.UPDATE, data: contextOf('TurnState', 2, 0.5, sooner, 'TurnState') }]);
+    await client.expectQuiet();
+    expect((await clockOf(kept)).alarm).toBeLessThan(Date.now() + 61_000);
+    client.emit([{ eventName: SyncEvent.UPDATE, data: contextOf('TurnState', 3, 0.5, turn, 'TurnState') }]);
+    await client.expectQuiet();
+    client.close();
+    const emptied = await eventually(
+      () => clockOf(kept),
+      (clock) => clock.emptiedAt !== null
+    );
+    expect(emptied.alarm).toBeLessThanOrEqual(Date.now() + HOUR);
+    await evictDurableObject(stubOf(kept));
+
+    const sent: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      sent.push(String(input));
+      return new Response(null, { status: 410 });
+    });
+    // An alarm that comes early tells nothing and deletes nothing.
+    await runDurableObjectAlarm(stubOf(kept));
+    expect(sent).toEqual([]);
+    expect((await clockOf(kept)).alarm).toBeLessThanOrEqual(Date.now() + HOUR);
+    const now = Date.now();
+    await runInDurableObject(stubOf(kept), async (instance: RoomDurableObject) => {
+      vi.spyOn(Date, 'now').mockReturnValue(now + HOUR);
+      await instance.alarm();
+      vi.mocked(Date.now).mockRestore();
+    });
+    await eventually(
+      async () => sent.length,
+      (count) => count > 0
+    );
+    expect(sent).toEqual(['https://push.example/gm']);
+    const after = await clockOf(kept);
+    expect(after.alarm).toBeGreaterThan(Date.now() + 29 * 24 * HOUR);
+    // The push service knew the address no more, so the room does not either. What it was told is late stays so.
+    const left = await eventually(
+      () =>
+        runInDurableObject(stubOf(kept), (_instance, state) => ({
+          addresses: state.storage.sql.exec('SELECT token FROM push').toArray().length,
+          late: state.storage.sql.exec<{ turn: string }>('SELECT turn FROM push_late').one().turn,
+        })),
+      ({ addresses }) => addresses === 0
+    );
+    expect(left).toEqual({ addresses: 0, late: turnStart });
   });
 
   it('lets out a seat whose login ran out though nobody sends anything, and keeps the room', async () => {

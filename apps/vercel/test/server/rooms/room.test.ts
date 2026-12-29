@@ -51,6 +51,8 @@ const roomDepsOf = async (redis: Redis, overrides: Partial<RoomDeps> = {}) => {
     lobby,
     instance: 'here',
     retentionSeconds: 3600,
+    kept: null,
+    push: null,
     sessionSecret: () => SECRET,
     assetUpload: null,
     deleteAssets: async () => undefined,
@@ -356,6 +358,27 @@ describe('a room held on Vercel', () => {
     const occupied = await deleteAt();
     await vi.waitFor(async () => expect(await deleteAt()).toBeGreaterThan(occupied as number));
     await room.release();
+  });
+
+  it('keeps a room made for play over days for the days set now, or those it was made with once none are', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const { deps, key } = await roomDepsOf(connection.redis);
+    const init = { roomKey: 'kept', roomId: 'abc', name: 'kept', password: '', creatorUserId: 'user-gm', host: 'h' };
+    await createRoom(connection.redis, key, { ...init, kept: { days: 7 } }, 3600);
+    const daysLeft = async () =>
+      Math.round((((await connection.redis.zScore(expiryKeyOf(key), 'kept')) as number) - Date.now()) / DAY);
+    expect(await daysLeft()).toBe(7);
+
+    const room = await VercelRoom.open({ ...deps, kept: { days: 30, limit: 1, perAccount: 1 } }, 'kept');
+    expect(room.kept()).toEqual({ days: 30 });
+    room.emptied();
+    await room.settle();
+    expect(await daysLeft()).toBe(30);
+    await room.release();
+
+    const later = await VercelRoom.open(deps, 'kept');
+    expect(later.kept()).toEqual({ days: 7 });
+    await later.release();
   });
 
   it('says so when it could not keep the room, or put it right in the lobby', async () => {
