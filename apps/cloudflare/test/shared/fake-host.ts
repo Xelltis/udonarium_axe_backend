@@ -14,6 +14,7 @@ import { BanList, VOICE_ALLOWED } from '../../src/core/moderation/bans.js';
 import type { VoiceAllowance } from '../../src/core/moderation/bans.js';
 import { decodeFrame } from '../../src/core/rooms/codec.js';
 import { RoomEngine } from '../../src/core/rooms/engine.js';
+import type { HandheldBook, ShownCode } from '../../src/core/rooms/handheld.js';
 import type {
   BarredBook,
   RoleBook,
@@ -187,6 +188,14 @@ export class FakeHost implements RoomHost<FakeConn> {
     list: () => [...this.keptOut.values()].map(({ member }) => member),
     add: (member, mark) => void this.keptOut.set(member.userId, { member, mark }),
     remove: (userId) => void this.keptOut.delete(userId),
+  };
+
+  /** The codes that let phones in, in the order they were shown. */
+  readonly codes = new Map<string, ShownCode>();
+  readonly handhelds: HandheldBook = {
+    list: () => [...this.codes.values()],
+    put: (shown) => void this.codes.set(shown.code, shown),
+    remove: (code) => void this.codes.delete(code),
   };
 
   sessionSecret(): string | null {

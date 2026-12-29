@@ -17,7 +17,8 @@ import {
   TRANSCRIPTION_FIELD,
   toBase62,
 } from '../../../contracts/protocol.js';
-import type { EventContext, ObjectContext } from '../../../contracts/protocol.js';
+import type { EventContext, Member, ObjectContext } from '../../../contracts/protocol.js';
+import { isProven } from './host.js';
 import type { Seat } from './host.js';
 import { MAX_VIEW_BYTES, ROLL_TIME_TOLERANCE_MS } from './limits.js';
 import type { StoredEntry } from './object-index.js';
@@ -45,18 +46,29 @@ export const notLongAgo = (timestamp: unknown): number => {
 export const indexFraction = (value: unknown): number =>
   typeof value === 'number' && value >= 0 && value < 1 ? value : 0;
 
-export const memberOf = (seat: Seat) => ({
+export const memberOf = (seat: Seat): Member => ({
   peerId: seat.peerId,
   userId: seat.userId,
   role: seat.role,
+  ...(seat.handheld ? { handheld: seat.handheld.way } : {}),
 });
 
 /**
- * Whether two seats are the same person's. Even with the same peer id, they count as different
- * people unless the user id and whether they are logged in match too. A logged-in person's user id
- * has been checked against the token, so nobody else can claim it.
+ * Whether two seats of the same peer id are one that has connected again. They count as different ones
+ * unless the user id, whether they are logged in, and the code they came in by match too. A logged-in
+ * person's user id has been checked against the token, and a phone's against its code, so nobody else
+ * can claim it.
  */
-export const isSamePerson = (a: Seat, b: Seat): boolean => a.userId === b.userId && a.account === b.account;
+export const isSameSeat = (a: Seat, b: Seat): boolean =>
+  a.userId === b.userId && a.account === b.account && a.handheld?.code === b.handheld?.code;
+
+/**
+ * Whether a seat gives way to another that claims the same peer id: a guest to one the room knows the
+ * person of, and a second screen to the screen it is held beside, whose peer id it should not have.
+ */
+export const givesWayTo = (seated: Seat, coming: Seat): boolean =>
+  (!isProven(seated) && isProven(coming)) ||
+  (seated.handheld !== undefined && coming.handheld === undefined && seated.userId === coming.userId);
 
 /**
  * Whether that user id may claim that peer id. Axe's room peer id begins with a digest of the user

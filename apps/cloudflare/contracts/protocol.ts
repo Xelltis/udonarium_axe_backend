@@ -245,9 +245,9 @@ export interface TranscriptionRequest {
 /**
  * Lets one phone in by a code this seat shows (as a QR code), or lets it go. Nothing comes back.
  *
- * A GM's or player's seat may show a screen code, and a GM's alone a seat code. From any other seat, and
- * past MAX_HANDHELD_CODES for one user id, the code is not kept, so a phone that reads it is refused with
- * handheld-unknown. A code nobody has read is kept for HANDHELD_CODE_SECONDS, and one that has been read
+ * A GM's or player's seat may show a screen code, and a GM's alone a seat code. From any other seat, that
+ * of a phone let in by a code included, and past MAX_HANDHELD_CODES for one user id, the code is not kept,
+ * so a phone that reads it is refused with handheld-unknown. A code nobody has read is kept for HANDHELD_CODE_SECONDS, and one that has been read
  * for HANDHELD_PASS_SECONDS from the first time. Sending a code again changes nothing about it.
  *
  * With on false, or once the code runs out, the code is good no more and whoever came in by it is closed
@@ -581,8 +581,8 @@ export interface SeenMessage {
  * - handheld-unknown: the code a phone said hello with was not shown by anyone, has run out or was let
  *   go of, or, for a second screen, the userId is not that of whoever showed it. Do not reconnect
  * - handheld-used: another phone came by the code first. Do not reconnect
- * - handheld-gone: the code the phone came in by was let go of, or ran out, while it was in the room. Do
- *   not reconnect
+ * - handheld-gone: the code the phone came in by was let go of, or ran out, while it was in the room, or
+ *   the phone came in by it again under another user id. Do not reconnect
  */
 export const ERROR_CODES = [
   'protocol-mismatch',

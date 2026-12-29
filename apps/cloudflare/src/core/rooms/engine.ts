@@ -44,6 +44,7 @@ import type {
   ErrorCode,
   EventContext,
   ExpelRejectReason,
+  HandheldRequest,
   ObjectContext,
   PeerRole,
   RoleRejectReason,
@@ -74,7 +75,9 @@ import type { Rolled } from '../dice/roll.js';
 import { BanList, barredBy } from '../moderation/bans.js';
 import type { VoiceAllowance } from '../moderation/bans.js';
 import { decodeFrame, encodeFrame } from './codec.js';
-import { UPLOADER_ROLES, seatedAs } from './host.js';
+import { mayShow, readCode, shownCode, standingCodes } from './handheld.js';
+import type { ShownCode } from './handheld.js';
+import { UPLOADER_ROLES, isProven, seatedAs } from './host.js';
 import type { RoomHost, RoomStore, Seat, VoiceRoom } from './host.js';
 import {
   FLUSH_DELAY_MS,
@@ -119,12 +122,13 @@ import {
   answerersOf,
   fitsIndex,
   fromAuthority,
+  givesWayTo,
   holdsPlayLimits,
   indexFraction,
   isDisclosureOf,
   isHello,
   isReservedUserId,
-  isSamePerson,
+  isSameSeat,
   keepClockOpen,
   keepPlayLimits,
   keepPollSettled,
@@ -377,9 +381,10 @@ export class RoomEngine<C extends object> {
   /**
    * Closes the seats the operator's ban covers, with banned, which Axe does not reconnect on: a
    * banned person cannot get a new token, and a banned sender cannot connect again. Returns how many
-   * it closed. Those a GM has leave the room (expelMember) are closed the same way, with expelled.
+   * it closed. Those a GM has leave the room (expelMember) are closed the same way, with expelled, and
+   * the phones whose code is let go of (letGo) with handheld-gone.
    */
-  expel(barred: (seat: Seat) => boolean, code: 'banned' | 'expelled' = 'banned'): number {
+  expel(barred: (seat: Seat) => boolean, code: 'banned' | 'expelled' | 'handheld-gone' = 'banned'): number {
     const seats = this.seats().filter(({ seat }) => barred(seat));
     for (const { conn } of seats) this.refuse(conn, code);
     return seats.length;
@@ -625,7 +630,7 @@ export class RoomEngine<C extends object> {
    * than TOKEN_GRACE_MS ago with no new token since. The first is so that a page left open does not
    * keep the room and its connection going; the second, so that someone who logged out or deleted
    * their account does not stay connected and keep watching. A seat that is both goes as idle, which
-   * Axe does not reconnect on its own.
+   * Axe does not reconnect on its own. A phone, which has no token, goes once its code has run out.
    */
   expireSeats(): void {
     const now = Date.now();
@@ -634,6 +639,8 @@ export class RoomEngine<C extends object> {
         this.refuse(conn, 'idle');
       } else if (seat.expiresAt !== undefined && now > seat.expiresAt + TOKEN_GRACE_MS) {
         this.refuse(conn, 'unauthorized');
+      } else if (seat.handheld && now > seat.handheld.until) {
+        this.refuse(conn, 'handheld-gone');
       }
     }
   }
@@ -709,6 +716,8 @@ export class RoomEngine<C extends object> {
       });
     } else if (received.type === 'transcription') {
       this.transcribe(conn, seat, received);
+    } else if (received.type === 'handheld') {
+      this.showCode(seat, received);
     }
     // A hello after coming in does nothing.
   }
@@ -783,7 +792,13 @@ export class RoomEngine<C extends object> {
     // Someone a GM keeps out is turned away before the password or their role is looked at, whoever
     // it is that claims the user id.
     if (this.host.barred.has(hello.userId)) return this.refuse(conn, 'expelled');
-    if (room.password && !verifyPassword(hello.password ?? '', room.password)) {
+    const codes = standingCodes(this.host.handhelds);
+    const phone = hello.handheld
+      ? readCode(codes, hello.handheld, hello.userId, (userId) => this.host.roles.roleOf(userId) === 'gm')
+      : null;
+    if (typeof phone === 'string') return this.refuse(conn, phone);
+    // A phone is let in by its code in place of the password.
+    if (!phone && room.password && !verifyPassword(hello.password ?? '', room.password)) {
       return this.refuse(conn, 'wrong-password');
     }
     // A page left alone that reconnects on its own (as on Vercel's rotate) keeps counting from when it
@@ -802,13 +817,17 @@ export class RoomEngine<C extends object> {
       joinedAt: Date.now(),
       activeAt: Date.now() - idleMs,
     };
+    const token = phone ? null : hello.accessToken;
     if (
-      !hello.accessToken &&
-      (hello.userId.startsWith(ACCOUNT_USER_ID_PREFIX) || this.host.roles.roleOf(hello.userId) !== null)
+      !token &&
+      phone?.way !== 'screen' &&
+      (hello.userId.startsWith(ACCOUNT_USER_ID_PREFIX) ||
+        this.host.roles.roleOf(hello.userId) !== null ||
+        codes.some((shown) => shown.heldBy === hello.userId && shown.code !== phone?.code))
     ) {
       // A logged-in person's user id may not be claimed without a token (it would show what that
       // person can see). There are accounts of the older shape, without the prefix, so accounts that
-      // have been in this room are checked too.
+      // have been in this room are checked too. Nor may that of a player who came in by a code.
       return this.refuse(conn, 'unauthorized');
     }
     // The names used as the sender of messages (the dice bot and others) may not be claimed. Such a
@@ -818,9 +837,10 @@ export class RoomEngine<C extends object> {
     // Nobody may claim someone else's peer id. If they could, they could take the seat while that
     // person was away and lock them out when they came back.
     if (!mayClaimPeerId(hello.userId, hello.peerId)) return this.refuse(conn, 'bad-message');
-    if (hello.accessToken) {
+    if (phone) return this.seatPhone(conn, seat, phone, bans);
+    if (token) {
       const secret = this.host.sessionSecret();
-      const claims = secret ? readToken(hello.accessToken, 'access', secret) : null;
+      const claims = secret ? readToken(token, 'access', secret) : null;
       if (!secret || !claims || claims.uid !== hello.userId) return this.refuse(conn, 'unauthorized');
       if (bans.accountBan(claims.sub)) return this.refuse(conn, 'banned');
       // Someone a GM keeps out is known by their account too, which may have been made anew since.
@@ -842,6 +862,43 @@ export class RoomEngine<C extends object> {
       return;
     }
     this.seat(conn, seat);
+  }
+
+  /**
+   * Seats a phone let in by a code: as a player of its own, or as a second screen of whoever showed it,
+   * in the role they have now and as the same account. The code becomes the phone's once it is seated.
+   */
+  private seatPhone(conn: C, guest: Seat, phone: ShownCode, bans: BanList): void {
+    const { code, way, until, userId, accountKey } = phone;
+    let seat: Seat = { ...guest, role: 'pl', handheld: { code, way, until } };
+    if (way === 'screen') {
+      if (bans.accountBan(accountKey)) return this.refuse(conn, 'banned');
+      // Whoever showed it was seated in the room logged in, so the room knows their role.
+      const keptRole = this.host.roles.roleOf(userId) as PeerRole;
+      const role = this.host.roles.isWatching(userId) ? 'guest' : keptRole;
+      seat = { ...seat, role, keptRole, account: true, accountKey };
+    }
+    // The code lets one phone in: a connection of it left under another user id goes.
+    this.expel((other) => other.handheld?.code === code && other.peerId !== seat.peerId, 'handheld-gone');
+    if (this.seat(conn, seat)) this.host.handhelds.put(phone);
+  }
+
+  /** Keeps a code a seat shows, or lets it go. Nothing is said of one that seat may not show. */
+  private showCode(seat: Seat, request: HandheldRequest): void {
+    const codes = standingCodes(this.host.handhelds);
+    const shown = codes.find(({ code }) => code === request.code);
+    if (!request.on) {
+      if (shown?.userId === seat.userId) this.letGo([shown]);
+    } else if (!shown && mayShow(seat, request.way, codes)) {
+      this.host.handhelds.put(shownCode(seat, request));
+    }
+  }
+
+  /** Lets go of codes, and of the phones that came in by them. */
+  private letGo(codes: readonly ShownCode[]): void {
+    const gone = new Set(codes.map(({ code }) => code));
+    for (const code of gone) this.host.handhelds.remove(code);
+    this.expel((seat) => seat.handheld !== undefined && gone.has(seat.handheld.code), 'handheld-gone');
   }
 
   /**
@@ -944,12 +1001,12 @@ export class RoomEngine<C extends object> {
   private seat(conn: C, seat: Seat): boolean {
     let others = this.seats(conn);
     let previous = others.find((other) => other.seat.peerId === seat.peerId);
-    if (previous && !isSamePerson(previous.seat, seat)) {
+    if (previous && !isSameSeat(previous.seat, seat)) {
       // One claiming someone else's peer id is not let in. Let in, it could push that person out and
       // take their place. But when a guest got a logged-in person's peer id first, the guest is the
       // one removed. A peer id is made from the user id, so only the logged-in person can have their
-      // peer id.
-      if (previous.seat.account || !seat.account) {
+      // peer id. A phone never takes that of the screen it is held beside, whichever came first.
+      if (!givesWayTo(previous.seat, seat)) {
         this.refuse(conn, 'bad-message');
         return false;
       }
@@ -957,12 +1014,12 @@ export class RoomEngine<C extends object> {
       others = this.seats(conn);
       previous = undefined;
     }
-    if (seat.account) {
-      // A guest that claimed the logged-in person's user id without a token is removed. The view
-      // follows the user id, so if the guest stayed, that person's hand and whispers would reach it
-      // too.
+    if (isProven(seat)) {
+      // A guest that claimed the logged-in person's user id without a token is removed, and so is one
+      // that claimed that of a player who comes in by a code. The view follows the user id, so if the
+      // guest stayed, that person's hand and whispers would reach it too.
       for (const other of others) {
-        if (!other.seat.account && other.seat.userId === seat.userId) {
+        if (!isProven(other.seat) && other.seat.userId === seat.userId) {
           this.refuse(other.conn, 'unauthorized');
         }
       }
@@ -1014,13 +1071,14 @@ export class RoomEngine<C extends object> {
   /**
    * When the next check comes. Usually it is every OCCUPIED_CHECK_MS. When a logged-in seat's token
    * runs out sooner, it also looks at about TOKEN_GRACE_MS after the token runs out, and when a seat
-   * would be left alone for IDLE_MS sooner, just after that. This is so that such seats are removed
-   * even in a room where nobody sends anything.
+   * would be left alone for IDLE_MS sooner, or a phone's code runs out, just after that. This is so that
+   * such seats are removed even in a room where nobody sends anything.
    */
   nextCheckAt(): number {
     const expiries = this.seats().flatMap(({ seat }) => [
       seat.activeAt + IDLE_MS + 1000,
       ...(seat.expiresAt === undefined ? [] : [seat.expiresAt + TOKEN_GRACE_MS + 1000]),
+      ...(seat.handheld ? [seat.handheld.until + 1000] : []),
     ]);
     return Math.min(Date.now() + OCCUPIED_CHECK_MS, ...expiries);
   }
@@ -1087,6 +1145,11 @@ export class RoomEngine<C extends object> {
       const seat = this.host.seatOf(conn);
       return conn !== exclude && seat && !seat.closed && !this.gone.has(conn) ? [{ conn, seat }] : [];
     });
+  }
+
+  /** How many people are in the room, for the room list: a second screen is nobody of its own. */
+  headCount(): number {
+    return this.seats().filter(({ seat }) => seat.handheld?.way !== 'screen').length;
   }
 
   private rateOf(conn: C): { start: number; count: number; events: number; rolls: number; ownRoles: number } {
@@ -1341,6 +1404,8 @@ export class RoomEngine<C extends object> {
     // taken, so that when it comes into view the difference in version gets it fetched again.
     let corrected = partial;
     if (aliasName === PEER_CURSOR_ALIAS) {
+      // A second screen is nobody of its own: the cursor of the person holding it is that of the other.
+      if (seat.handheld?.way === 'screen') return this.refuseWrite(identifier, seat, reply);
       // Only the person a cursor belongs to can write it. Writing someone else's user id into one
       // would turn the whispers and dealt cards meant for that person toward the writer.
       const named = String(context.syncData.peerId);
@@ -2094,7 +2159,7 @@ export class RoomEngine<C extends object> {
    * until a GM lets them in again (admitAgain): by their user id, and by a mark of their account
    * (roomBarMark), since an account deleted and made anew has another user id. Someone not logged in is
    * only closed, as they come back under another user id. When it refuses, it sends the reason back to
-   * the one who asked.
+   * the one who asked. The codes they showed, and the one they came in by, are let go of.
    *
    * Nobody whom the room keeps as a GM is made to leave, not even while they watch as a guest.
    */
@@ -2121,6 +2186,11 @@ export class RoomEngine<C extends object> {
       for (const { userId } of barred.list().slice(0, -MAX_BARRED_MEMBERS)) barred.remove(userId);
     }
     this.expel((seat) => seat.userId === target.userId, 'expelled');
+    this.letGo(
+      standingCodes(this.host.handhelds).filter(
+        ({ userId, code }) => userId === target.userId || code === target.handheld?.code
+      )
+    );
     if (keptOut) this.tellBarred();
   }
 

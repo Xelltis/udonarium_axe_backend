@@ -6,6 +6,7 @@ import { deleteRoomAssets } from '../assets/sweep';
 import { parseConfig } from '../config';
 import { hashPassword } from '../core/rooms/password';
 import { RoomEngine } from '../core/rooms/engine';
+import type { HandheldBook, ShownCode } from '../core/rooms/handheld';
 import type { RoomInit } from '../core/http/backend';
 import { banCache, seatBarredBy } from '../core/moderation/bans';
 import type { Ban, BanList, VoiceAllowance } from '../core/moderation/bans';
@@ -80,6 +81,8 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
   private watchingReady = false;
   /** Whether the table of those kept out is made in this room's storage. */
   private barredReady = false;
+  /** Whether the table of the codes that let phones in is made in this room's storage. */
+  private handheldReady = false;
   /** Whether the tables of the voice call are made in this room's storage. */
   private voiceReady = false;
   /** What the operator lets the room use of the call, as read from voice_state (null before it is read). */
@@ -643,6 +646,7 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
       this.storeCache = null;
       this.watchingReady = false;
       this.barredReady = false;
+      this.handheldReady = false;
       this.voiceReady = false;
       await this.ctx.storage.deleteAll();
       await this.ctx.storage.deleteAlarm();
@@ -801,6 +805,41 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
     return this.barredReady;
   }
 
+  /** The codes that let phones in. Kept in the handheld table, one to a row in JSON. */
+  readonly handhelds: HandheldBook = {
+    list: () =>
+      this.hasHandheldTable()
+        ? this.ctx.storage.sql
+            .exec<{ shown: string }>('SELECT shown FROM handheld ORDER BY rowid')
+            .toArray()
+            .map(({ shown }) => JSON.parse(shown) as ShownCode)
+        : [],
+    put: (shown) => {
+      const sql = this.ctx.storage.sql;
+      if (!this.hasHandheldTable()) {
+        sql.exec('CREATE TABLE handheld (code TEXT PRIMARY KEY, shown TEXT NOT NULL)');
+        this.handheldReady = true;
+      }
+      sql.exec(
+        'INSERT INTO handheld (code, shown) VALUES (?, ?) ON CONFLICT (code) DO UPDATE SET shown = excluded.shown',
+        shown.code,
+        JSON.stringify(shown)
+      );
+    },
+    // Asked only of a code that is kept, so the table is there.
+    remove: (code) => {
+      this.ctx.storage.sql.exec('DELETE FROM handheld WHERE code = ?', code);
+    },
+  };
+
+  /** Whether the room has the table of the codes, made the first time a seat shows one, as that of those kept out. */
+  private hasHandheldTable(): boolean {
+    this.handheldReady ||=
+      this.ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'handheld'").toArray()
+        .length > 0;
+    return this.handheldReady;
+  }
+
   /**
    * The key that checks tokens. Rooms can be made only on a Worker with login set up, but when login
    * is taken away later, this is null. Meanwhile tokens are neither checked nor made (guests can still
@@ -848,7 +887,7 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
           .exec<{ user_id: string }>("SELECT user_id FROM seats WHERE role = 'gm'")
           .toArray()
           .map((row) => row.user_id);
-        await this.lobby().setMembers(roomKey, this.engine.seats().length);
+        await this.lobby().setMembers(roomKey, this.engine.headCount());
         await this.lobby().setGameMasters(roomKey, gameMasters);
       })
       .catch((err: unknown) => console.error('Lobby update failed:', err));

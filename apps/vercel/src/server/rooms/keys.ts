@@ -17,6 +17,7 @@ import type { StoreKeys } from './store.js';
 //   r:<key>:watching SET user ids of those logged in who watch as a guest, keeping their role.
 //   r:<key>:barred HASH  user id → JSON of { name, barredAt, mark }, for each person the GMs keep out. The
 //                        mark tells their account (roomBarMark), or is null.
+//   r:<key>:handheld HASH code → JSON of a code that lets a phone in (ShownCode).
 //   r:<key>:seats  HASH  connection id → JSON of the seat (who is in now, so that the server can ask
 //                        whether they may store assets).
 //   r:<key>:voice:sessions HASH session id → JSON of the seat that made it (peerId, userId, at).
@@ -37,6 +38,7 @@ export interface RoomKeys extends StoreKeys, Fence {
   roles: string;
   watching: string;
   barred: string;
+  handheld: string;
   seats: string;
   epoch: string;
   voiceSessions: string;
@@ -51,6 +53,7 @@ export const roomKeysOf = (key: KeyOf, roomKey: string): RoomKeys => ({
   roles: key('r', roomKey, 'roles'),
   watching: key('r', roomKey, 'watching'),
   barred: key('r', roomKey, 'barred'),
+  handheld: key('r', roomKey, 'handheld'),
   seats: key('r', roomKey, 'seats'),
   lease: key('r', roomKey, 'lease'),
   epoch: key('r', roomKey, 'epoch'),

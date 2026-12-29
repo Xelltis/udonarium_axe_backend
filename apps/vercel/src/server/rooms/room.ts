@@ -5,6 +5,7 @@ import type { Ban, BanList, VoiceAllowance } from '../../core/moderation/bans.js
 import type { TranscriptionConfig } from '../../core/config/transcription.js';
 import type { VoiceConfig } from '../../core/config/voice.js';
 import { RoomEngine } from '../../core/rooms/engine.js';
+import type { HandheldBook, ShownCode } from '../../core/rooms/handheld.js';
 import type {
   BarredBook,
   RoleBook,
@@ -154,6 +155,8 @@ export class VercelRoom implements RoomHost<Conn> {
     private readonly watchers = new Set<string>(),
     /** Those kept out by user id, the oldest first. */
     private readonly keptOut = new Map<string, KeptOut>(),
+    /** The codes that let phones in. */
+    private readonly codes = new Map<string, ShownCode>(),
     private readonly transcription: KeptTranscription = {
       state: { on: false, tab: '', language: DEFAULT_TRANSCRIPTION_LANGUAGE },
       spentDay: null,
@@ -188,10 +191,11 @@ export class VercelRoom implements RoomHost<Conn> {
     const write = async (ops: Op[]) => {
       if (!(await fencedWrite(deps.redis, keys, lease, ops))) room.stepDown();
     };
-    const [roles, watching, barred, objects, transcription] = await Promise.all([
+    const [roles, watching, barred, handheld, objects, transcription] = await Promise.all([
       deps.redis.hGetAll(keys.roles),
       deps.redis.sMembers(keys.watching),
       deps.redis.hGetAll(keys.barred),
+      deps.redis.hGetAll(keys.handheld),
       RedisRoomStore.load(binaryOf(deps.redis), keys, write, deps.tombstoneLimits),
       deps.redis.hGetAll(keys.transcription),
     ]);
@@ -205,6 +209,7 @@ export class VercelRoom implements RoomHost<Conn> {
       objects,
       new Set(watching),
       keptOutOf(barred),
+      new Map(Object.entries(handheld).map(([code, shown]) => [code, JSON.parse(shown) as ShownCode])),
       { state: transcriptionStateOf(transcription), spentDay: transcription.spent ?? null }
     );
     room.allowance = meta.voice;
@@ -488,6 +493,19 @@ export class VercelRoom implements RoomHost<Conn> {
     },
   };
 
+  /** The codes that let phones in. Kept in memory, and written to Redis in the background. */
+  readonly handhelds: HandheldBook = {
+    list: () => [...this.codes.values()],
+    put: (shown) => {
+      this.codes.set(shown.code, shown);
+      this.persist([{ command: 'HSET', key: this.keys.handheld, args: [shown.code, JSON.stringify(shown)] }]);
+    },
+    remove: (code) => {
+      this.codes.delete(code);
+      this.persist([{ command: 'HDEL', key: this.keys.handheld, args: [code] }]);
+    },
+  };
+
   /** Writes a role, and where the GM changed it, ends any watching in the same write. */
   private setRole(userId: string, role: PeerRole, endWatching = false): void {
     this.roleMap.set(userId, role);
@@ -538,7 +556,7 @@ export class VercelRoom implements RoomHost<Conn> {
     this.lobbyQueue = this.lobbyQueue
       .then(async () => {
         const gameMasters = [...this.roleMap].filter(([, role]) => role === 'gm');
-        await this.deps.lobby.setMembers(roomKey, this.engine.seats().length);
+        await this.deps.lobby.setMembers(roomKey, this.engine.headCount());
         await this.deps.lobby.setGameMasters(
           roomKey,
           gameMasters.map(([userId]) => userId)
@@ -682,6 +700,7 @@ export const wipeRoom = async (redis: Redis, key: KeyOf, roomKey: string): Promi
       keys.roles,
       keys.watching,
       keys.barred,
+      keys.handheld,
       keys.seats,
       keys.objects,
       keys.tombstones,
