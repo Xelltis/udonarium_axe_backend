@@ -42,6 +42,9 @@ export default defineConfig({
           REALTIME_API_URL: 'https://sfu.test/v1',
           TRANSCRIPTION_MODEL_URL: 'https://model.test/whisper',
           TRANSCRIPTION_MINUTES_PER_DAY: '240',
+          // The files share one room list, so there is a place for every room their tests keep.
+          KEPT_ROOM_DAYS: '30',
+          KEPT_ROOM_LIMIT: '1000',
         },
         // The tests use smaller limits, to see a 429 within a few requests.
         ratelimits: {

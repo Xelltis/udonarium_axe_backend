@@ -2,6 +2,8 @@ import { safeParse, summarize } from 'valibot';
 
 import { adminContactOf, adminOf, adminStorageAlertOf, adminWebhookOf } from '../core/config/admin';
 import type { AdminConfig } from '../core/config/admin';
+import { keptRoomsOf } from '../core/config/kept';
+import type { KeptRoomsConfig } from '../core/config/kept';
 import { ConfigError, loginOf } from '../core/config/login';
 import { roomStorageLimitOf } from '../core/config/rooms';
 import { minutesPerDayOf } from '../core/config/transcription';
@@ -30,6 +32,8 @@ export interface AppConfig {
   allowedOrigins: string[];
   /** The seconds from the last person leaving a room until the room is deleted. */
   roomRetentionSeconds: number;
+  /** The rooms kept for play over days. Null when the room server keeps none. */
+  kept: KeptRoomsConfig | null;
   login: LoginConfig | null;
   /** Who may open the operator's dashboard. Null when there is no dashboard. */
   admin: AdminConfig | null;
@@ -64,6 +68,7 @@ export const parseConfig = (env: unknown): AppConfig => {
       .map((origin) => origin.trim())
       .filter((origin) => origin.length > 0),
     roomRetentionSeconds: parsed.ROOM_RETENTION_HOURS * HOUR_SECONDS,
+    kept: keptRoomsOf(parsed),
     // envSchema has already checked that all three are there.
     login: loginOf(parsed),
     admin: adminOf(parsed),

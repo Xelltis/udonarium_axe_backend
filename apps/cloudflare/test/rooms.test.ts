@@ -6,6 +6,7 @@ import type { RoomDurableObject } from '../src/rooms/room';
 import { LOBBY_NAME } from '../src/rooms/lobby';
 import type { LobbyDurableObject } from '../src/rooms/lobby';
 import { ACCESS_TOKEN_SECONDS, signToken } from '../src/core/auth/tokens';
+import { KEPT_ROOM_MAKING_MS } from '../src/core/http/backend';
 import { IDLE_MS, OCCUPIED_CHECK_MS, TOKEN_GRACE_MS } from '../src/core/rooms/limits';
 import { CHUNK_BYTES, RoomStore } from '../src/rooms/store';
 import { writeLegacyRoom } from './rows/legacy';
@@ -256,6 +257,29 @@ const clockOf = (roomKey: string) =>
     alarm: await state.storage.getAlarm(),
   }));
 
+describe('the places for rooms kept for play over days', () => {
+  it('are given up when their room never came to the list', async () => {
+    await runInDurableObject(env.LOBBY.getByName('kept-places'), (lobby: LobbyDurableObject) => {
+      const limits = { days: 30, limit: 2, perAccount: 1 };
+      const summary = { roomId: 'abc', name: 'kept', hasPassword: false, members: 0, kept: true as const };
+      const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      expect(lobby.keep('a', 'discord:1', limits)).toBe(true);
+      expect(lobby.keep('b', 'discord:1', limits)).toBe(false);
+      expect(lobby.keep('b', 'discord:2', limits)).toBe(true);
+      expect(lobby.keep('c', 'discord:3', limits)).toBe(false);
+      lobby.register({ ...summary, roomKey: 'b' });
+
+      now.mockReturnValue(1_000_000 + KEPT_ROOM_MAKING_MS + 1);
+      expect(lobby.keep('c', 'discord:3', limits)).toBe(true);
+      expect(lobby.keep('d', 'discord:4', limits)).toBe(false);
+      expect(lobby.find('b')?.kept).toBe(true);
+      expect(lobby.all().map((room) => room.kept)).toEqual([true]);
+      lobby.remove('b');
+      expect(lobby.keep('d', 'discord:4', limits)).toBe(true);
+    });
+  });
+});
+
 describe('closing the room', () => {
   it('deletes the room once the last one has been gone for the retention', async () => {
     const roomKey = await createRoom();
@@ -280,6 +304,36 @@ describe('closing the room', () => {
     expect(ran).toBe(true);
     expect((await listRooms()).some((room) => room.roomKey === roomKey)).toBe(false);
     expect(await refusalOf(roomKey)).toBe('room-not-found');
+  });
+
+  it('keeps a room made for play over days for its days after the last one leaves, counted afresh each time', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const kept = 'a'.repeat(31) + '1';
+    const init = { roomId: 'abc', name: 'kept', password: '', creatorUserId: 'user-gm', host: 'backend.example' };
+    await stubOf(kept).create({ ...init, roomKey: kept, kept: { days: 7 } });
+    const made = await clockOf(kept);
+    // The days are those of the settings now (30), whatever they were when it was made.
+    expect(made.alarm).toBeGreaterThan(Date.now() + 30 * DAY - 60_000);
+
+    const { client, welcome } = await join(kept, 'alice');
+    expect(welcome.kept).toEqual({ days: 30 });
+    expect((await clockOf(kept)).alarm).toBeLessThan(Date.now() + DAY);
+    client.close();
+    const emptied = await eventually(
+      () => clockOf(kept),
+      (clock) => clock.emptiedAt !== null
+    );
+    expect(emptied.alarm).toBeGreaterThan(Date.now() + 30 * DAY - 60_000);
+    // Once the room server keeps no more of them, the room stays for the days it was made with.
+    const days = await runInDurableObject(stubOf(kept), (instance: RoomDurableObject) => {
+      const room = instance as unknown as { env: Env };
+      const env = room.env;
+      room.env = { ...env, KEPT_ROOM_DAYS: undefined };
+      const left = instance.kept();
+      room.env = env;
+      return left;
+    });
+    expect(days).toEqual({ days: 7 });
   });
 
   it('lets out a seat whose login ran out though nobody sends anything, and keeps the room', async () => {

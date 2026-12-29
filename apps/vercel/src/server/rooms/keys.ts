@@ -1,3 +1,5 @@
+import type { KeptRooms } from '../../../contracts/protocol.js';
+import { DAY_SECONDS } from '../../core/config/kept.js';
 import type { RoomInit } from '../../core/http/backend.js';
 import type { VoiceAllowance } from '../../core/moderation/bans.js';
 import { hashPassword } from '../../core/rooms/password.js';
@@ -10,7 +12,8 @@ import type { StoreKeys } from './store.js';
 // What is kept in Redis for each room.
 //
 //   r:<key>:meta   HASH  roomKey, roomId, name, salt, hash (of the password, base64), host, createdAt,
-//                        emptiedAt, deleting, and voiceCall and voiceTranscription: what the operator
+//                        emptiedAt, deleting, keptDays (how many days a room kept for play over days was
+//                        made to stay for, missing for any other), and voiceCall and voiceTranscription: what the operator
 //                        lets the room use of the voice call as the room last heard ("0" when
 //                        stopped, missing until it hears otherwise). Those two are written by the owner.
 //   r:<key>:roles  HASH  user id → role (for each person who has come in logged in).
@@ -72,6 +75,8 @@ export interface RoomMeta {
   host: string;
   /** What the operator lets the room use of the voice call, as the room last heard. */
   voice: VoiceAllowance;
+  /** For a room kept for play over days: how long it was made to stay for. Null for any other. */
+  kept: KeptRooms | null;
 }
 
 const base64Of = (bytes: ArrayBuffer): string => Buffer.from(bytes).toString('base64');
@@ -81,7 +86,10 @@ const bytesOf = (text: string): ArrayBuffer => {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 };
 
-/** Makes a room. Its maker becomes GM, and if nobody comes in, it goes away after the retention period. */
+/**
+ * Makes a room. Its maker becomes GM, and if nobody comes in, it goes away after the retention period:
+ * retentionSeconds, or its days for one kept for play over days.
+ */
 export const createRoom = async (
   redis: Redis,
   key: KeyOf,
@@ -102,9 +110,13 @@ export const createRoom = async (
       host: init.host,
       createdAt: String(now),
       emptiedAt: String(now),
+      ...(init.kept ? { keptDays: String(init.kept.days) } : {}),
     })
     .hSet(keys.roles, init.creatorUserId, 'gm')
-    .zAdd(expiryKeyOf(key), { score: now + retentionSeconds * 1000, value: init.roomKey })
+    .zAdd(expiryKeyOf(key), {
+      score: now + (init.kept ? init.kept.days * DAY_SECONDS : retentionSeconds) * 1000,
+      value: init.roomKey,
+    })
     .exec();
   return password !== null;
 };
@@ -121,5 +133,6 @@ export const readRoomMeta = async (redis: Redis, key: KeyOf, roomKey: string): P
     password: meta.salt && meta.hash ? { salt: bytesOf(meta.salt), hash: bytesOf(meta.hash) } : null,
     host: meta.host,
     voice: { call: meta.voiceCall !== '0', transcription: meta.voiceTranscription !== '0' },
+    kept: meta.keptDays ? { days: Number(meta.keptDays) } : null,
   };
 };

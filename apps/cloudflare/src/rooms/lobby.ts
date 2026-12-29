@@ -1,7 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 
 import type { RoomSummary } from '../../contracts/protocol';
-import { MAX_ADMIN_ROOMS } from '../core/http/backend';
+import type { KeptRoomsConfig } from '../core/config/kept';
+import { KEPT_ROOM_MAKING_MS, MAX_ADMIN_ROOMS } from '../core/http/backend';
 import type { AdminRoom, RoomCreator } from '../core/http/backend';
 
 /** The name of the Durable Object that holds the room list. There is only one for each Worker. */
@@ -13,7 +14,8 @@ const MAX_LISTED_ROOMS = 1000;
 /** The columns for the list and for a lookup by key. The first ? is the user id checked for being a GM. */
 const SUMMARY_COLUMNS = `SELECT room_key, room_id, name, has_password, members,
        EXISTS (SELECT 1 FROM game_masters
-               WHERE game_masters.room_key = rooms.room_key AND user_id = ?) AS game_master
+               WHERE game_masters.room_key = rooms.room_key AND user_id = ?) AS game_master,
+       EXISTS (SELECT 1 FROM kept WHERE kept.room_key = rooms.room_key) AS kept
      FROM rooms`;
 
 /** Turns a row of the list into a room summary. */
@@ -23,6 +25,7 @@ const summaryOf = (row: RoomRow): RoomSummary => ({
   name: row.name,
   hasPassword: row.has_password === 1,
   members: row.members,
+  ...(row.kept === 1 ? { kept: true } : {}),
   ...(row.game_master === 1 ? { deletable: true } : {}),
 });
 
@@ -36,6 +39,7 @@ interface RoomRow extends Record<string, SqlStorageValue> {
   has_password: number;
   members: number;
   game_master: number;
+  kept: number;
 }
 
 interface AdminRoomRow extends Record<string, SqlStorageValue> {
@@ -47,6 +51,7 @@ interface AdminRoomRow extends Record<string, SqlStorageValue> {
   created_at: number;
   account_key: string | null;
   address: string | null;
+  kept: number;
 }
 
 /**
@@ -78,6 +83,43 @@ export class LobbyDurableObject extends DurableObject<Env> {
       account_key TEXT NOT NULL,
       address TEXT NOT NULL
     )`);
+    // The rooms kept for play over days, who made each, and when its place was taken.
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kept (
+      room_key TEXT PRIMARY KEY,
+      account_key TEXT NOT NULL,
+      at INTEGER NOT NULL
+    )`);
+  }
+
+  /**
+   * Takes a place among the rooms kept for play over days, for a room about to be made. Places whose
+   * room never came to the list are given up first.
+   */
+  keep(roomKey: string, accountKey: string, limits: KeptRoomsConfig): boolean {
+    const sql = this.ctx.storage.sql;
+    const now = Date.now();
+    sql.exec(
+      'DELETE FROM kept WHERE at < ? AND NOT EXISTS (SELECT 1 FROM rooms WHERE rooms.room_key = kept.room_key)',
+      now - KEPT_ROOM_MAKING_MS
+    );
+    const { total, mine } = sql
+      .exec<{
+        total: number;
+        mine: number;
+      }>('SELECT COUNT(*) AS total, COUNT(CASE WHEN account_key = ? THEN 1 END) AS mine FROM kept', accountKey)
+      .one();
+    if (total >= limits.limit || mine >= limits.perAccount) return false;
+    this.takePlace(roomKey, accountKey, now);
+    return true;
+  }
+
+  private takePlace(roomKey: string, accountKey: string, at: number): void {
+    this.ctx.storage.sql.exec(
+      'INSERT OR IGNORE INTO kept (room_key, account_key, at) VALUES (?, ?, ?)',
+      roomKey,
+      accountKey,
+      at
+    );
   }
 
   register(room: RoomSummary, creator?: RoomCreator): void {
@@ -100,6 +142,8 @@ export class LobbyDurableObject extends DurableObject<Env> {
         creator.address
       );
     }
+    // Its place was taken before it was made (keep).
+    if (room.kept) this.takePlace(room.roomKey, creator?.accountKey ?? '', Date.now());
   }
 
   /** Writes nothing when the count is the same, as on most of the room's patrols. */
@@ -140,13 +184,15 @@ export class LobbyDurableObject extends DurableObject<Env> {
     this.ctx.storage.sql.exec('DELETE FROM rooms WHERE room_key = ?', roomKey);
     this.ctx.storage.sql.exec('DELETE FROM game_masters WHERE room_key = ?', roomKey);
     this.ctx.storage.sql.exec('DELETE FROM creators WHERE room_key = ?', roomKey);
+    this.ctx.storage.sql.exec('DELETE FROM kept WHERE room_key = ?', roomKey);
   }
 
   /** The rooms for the operator, newest first, up to MAX_ADMIN_ROOMS, with who made them. */
   all(): AdminRoom[] {
     return this.ctx.storage.sql
       .exec<AdminRoomRow>(
-        `SELECT rooms.room_key, room_id, name, has_password, members, created_at, account_key, address
+        `SELECT rooms.room_key, room_id, name, has_password, members, created_at, creators.account_key, address,
+           EXISTS (SELECT 1 FROM kept WHERE kept.room_key = rooms.room_key) AS kept
          FROM rooms LEFT JOIN creators ON creators.room_key = rooms.room_key
          ORDER BY created_at DESC, rooms.room_key LIMIT ?`,
         MAX_ADMIN_ROOMS
@@ -158,6 +204,7 @@ export class LobbyDurableObject extends DurableObject<Env> {
         name: row.name,
         hasPassword: row.has_password === 1,
         members: row.members,
+        ...(row.kept === 1 ? { kept: true } : {}),
         createdAt: row.created_at,
         creator: row.account_key === null ? null : { accountKey: row.account_key, address: row.address as string },
       }));

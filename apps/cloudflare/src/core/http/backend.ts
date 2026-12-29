@@ -1,6 +1,7 @@
-import type { Account, DirectUploadTarget, RoomAsset, RoomSummary } from '../../../contracts/protocol.js';
+import type { Account, DirectUploadTarget, KeptRooms, RoomAsset, RoomSummary } from '../../../contracts/protocol.js';
 import type { Profile, Secret, Session } from '../auth/secrets.js';
 import type { AdminConfig } from '../config/admin.js';
+import type { KeptRoomsConfig } from '../config/kept.js';
 import type { LoginConfig } from '../config/login.js';
 import type { Moderation } from '../moderation/activity.js';
 import type { Ban, VoiceAllowance } from '../moderation/bans.js';
@@ -27,6 +28,8 @@ export interface ServerConfig {
   contactUrl: string | null;
   /** The seconds from the last person leaving a room until the room is deleted. */
   roomRetentionSeconds: number;
+  /** The rooms kept for play over days (KEPT_ROOM_DAYS). Null when the room server keeps none. */
+  kept: KeptRoomsConfig | null;
   /** The voice call through Cloudflare Realtime. Null when the room server carries none. */
   voice: VoiceConfig | null;
   /** The transcription of the call. Null when the room server does not transcribe. */
@@ -54,7 +57,12 @@ export interface RoomInit {
   host: string;
   /** Who made the room, for the operator's dashboard. */
   creator?: RoomCreator;
+  /** For a room kept for play over days: for how long after the last person has left. */
+  kept?: KeptRooms;
 }
+
+/** How long after a place was taken for a kept room its room may still be on the way to the list (milliseconds). */
+export const KEPT_ROOM_MAKING_MS = 60_000;
 
 /** How many rooms the operator's list holds. When there are more, the newest are listed. */
 export const MAX_ADMIN_ROOMS = 2000;
@@ -186,6 +194,12 @@ export interface ServerBackend {
     all(): Promise<AdminRoom[]>;
     /** The keys of the rooms with someone in them. */
     occupied(): Promise<string[]>;
+    /**
+     * Takes a place among the rooms kept for play over days, for a room about to be made by that account.
+     * False when as many are kept as may be, in all or for that account. A place whose room is not in the
+     * list KEPT_ROOM_MAKING_MS later counts no more.
+     */
+    keep(roomKey: string, accountKey: string, limits: KeptRoomsConfig): Promise<boolean>;
   };
   rooms: {
     create(init: RoomInit): Promise<void>;

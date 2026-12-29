@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { KEPT_ROOM_MAKING_MS } from '../../src/core/http/backend.js';
 import { MAX_LISTED_ROOMS, redisLobby } from '../../src/server/lobby.js';
 import { freshKey, useRedis } from './redis-helpers.js';
 
@@ -18,6 +19,25 @@ const room = (roomKey: string, members = 0) => ({
 });
 
 describe('a Redis lobby', () => {
+  it('gives a place to a room kept for play over days, and gives up one whose room never came', async () => {
+    const lobby = redisLobby(connection.redis, freshKey());
+    const limits = { days: 30, limit: 2, perAccount: 1 };
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000);
+    expect(await lobby.keep('a', 'discord:1', limits)).toBe(true);
+    expect(await lobby.keep('b', 'discord:1', limits)).toBe(false);
+    expect(await lobby.keep('b', 'discord:2', limits)).toBe(true);
+    expect(await lobby.keep('c', 'discord:3', limits)).toBe(false);
+    await lobby.register({ ...room('b'), kept: true });
+
+    now.mockReturnValue(1_000_000 + KEPT_ROOM_MAKING_MS + 1);
+    expect(await lobby.keep('c', 'discord:3', limits)).toBe(true);
+    expect(await lobby.keep('d', 'discord:4', limits)).toBe(false);
+    expect((await lobby.find('b'))?.kept).toBe(true);
+    await lobby.remove('b');
+    expect(await lobby.keep('d', 'discord:4', limits)).toBe(true);
+  });
+
   it('lists rooms newest first, and rooms made at the same moment by their keys', async () => {
     const lobby = redisLobby(connection.redis, freshKey());
     const now = vi.spyOn(Date, 'now');

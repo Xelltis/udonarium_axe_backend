@@ -2,6 +2,7 @@ import type {
   AssetUploadPolicy,
   BarredMember,
   HandheldWay,
+  KeptRooms,
   PeerRole,
   TranscriptionState,
 } from '../../../contracts/protocol.js';
@@ -176,6 +177,8 @@ export interface RoomHost<C extends object> {
   sessionSecret(): string | null;
   /** How assets are put, told in welcome. Null when a single PUT can put each kind up to its limit. */
   assetUploadPolicy(): AssetUploadPolicy | null;
+  /** For a room kept for play over days, how long it stays, told in welcome. Null for any other. */
+  kept(): KeptRooms | null;
   /** Someone came in. A check comes by nextCheckAt. */
   occupied(nextCheckAt: number): void;
   /**

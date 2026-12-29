@@ -45,6 +45,12 @@ declare namespace Cloudflare {
     ADMIN_WEBHOOK_URL?: string;
     /** The time from the last person leaving until the room is deleted. */
     ROOM_RETENTION_HOURS: string;
+    /** How many days a room kept for play over days stays once the last person has left. Without it, there are none. */
+    KEPT_ROOM_DAYS?: string;
+    /** How many rooms are kept for play over days at once. 50 when unset. */
+    KEPT_ROOM_LIMIT?: string;
+    /** How many of them one account may make. 3 when unset. */
+    KEPT_ROOMS_PER_ACCOUNT?: string;
     /** Workers AI, which turns the call's speech into text. */
     AI: Ai;
     /** The Realtime SFU app's id. With it and REALTIME_SFU_APP_SECRET set, rooms carry a voice call. */

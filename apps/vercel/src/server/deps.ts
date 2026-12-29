@@ -112,6 +112,7 @@ export const createServerDeps = async (
       instance,
       isAlive: (other) => relay.isAlive(other),
       retentionSeconds: config.roomRetentionSeconds,
+      kept: config.kept,
       sessionSecret: (roomKey) => (options.withoutLogin?.has(roomKey) ? null : (config.login?.sessionSecret ?? null)),
       // The body has a limit, so anything over it is uploaded straight to the store instead (with a
       // local directory there is no limit).

@@ -4,6 +4,7 @@ import { DEFAULT_TRANSCRIPTION_LANGUAGE, PROTOCOL_VERSION } from '../../contract
 import type {
   AssetUploadPolicy,
   BarredMember,
+  KeptRooms,
   ObjectContext,
   PeerRole,
   ServerMessage,
@@ -204,6 +205,13 @@ export class FakeHost implements RoomHost<FakeConn> {
 
   assetUploadPolicy(): AssetUploadPolicy | null {
     return this.policy;
+  }
+
+  /** For how long the room is kept for play over days. */
+  keptFor: KeptRooms | null = null;
+
+  kept(): KeptRooms | null {
+    return this.keptFor;
   }
 
   occupied(): void {

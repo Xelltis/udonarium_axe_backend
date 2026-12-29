@@ -1042,6 +1042,7 @@ export class RoomEngine<C extends object> {
     // Cursors still left by those whose leaving never came through because the room server went
     // down are cleaned up here.
     this.dropCursors(this.removeStrayCursors(), conn);
+    const kept = this.host.kept();
     this.post(conn, {
       type: 'welcome',
       protocolVersion: PROTOCOL_VERSION,
@@ -1054,6 +1055,7 @@ export class RoomEngine<C extends object> {
       ...this.assetTokenFor(seat, 'assetTokenExpiresAt'),
       ...this.uploadPolicy(),
       ...this.voiceFor(seat, true),
+      ...(kept ? { kept } : {}),
     });
     // A GM is told whom the room keeps out along with the catalog, even when it is nobody: a page that
     // got back in may hold an older list.

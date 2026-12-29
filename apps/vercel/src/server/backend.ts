@@ -113,6 +113,7 @@ export const vercelBackend = (deps: ServerDeps): ServerBackend => {
       },
       all: async () => live(await lobby.all()),
       occupied: () => lobby.occupied(),
+      keep: (roomKey, accountKey, limits) => lobby.keep(roomKey, accountKey, limits),
     },
     rooms: {
       create: async (init) => {
@@ -125,6 +126,7 @@ export const vercelBackend = (deps: ServerDeps): ServerBackend => {
             name: init.name,
             hasPassword,
             members: 0,
+            ...(init.kept ? { kept: true } : {}),
           },
           init.creator
         );
@@ -223,7 +225,7 @@ export const storelessBackend = (upgrades: Upgrades): ServerBackend => {
     addressOf: clientIpOf,
     limit: async () => true,
     // The operator's dashboard answers 503 without login, so it asks nothing of these.
-    lobby: { list: async () => [], find: async () => null, all: none, occupied: none },
+    lobby: { list: async () => [], find: async () => null, all: none, occupied: none, keep: none },
     rooms: {
       create: none,
       admitSpeech: none,

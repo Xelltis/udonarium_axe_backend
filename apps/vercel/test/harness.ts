@@ -38,6 +38,8 @@ const start = async () => {
     WORKERS_AI_ACCOUNT_ID: 'test-account',
     WORKERS_AI_API_TOKEN: 'test-workers-ai-token',
     WORKERS_AI_API_URL: 'https://workers-ai.test/client/v4',
+    KEPT_ROOM_DAYS: '30',
+    KEPT_ROOM_LIMIT: '1000',
   };
   const config = parseServerConfig(env);
   const bucket = memoryBucket();

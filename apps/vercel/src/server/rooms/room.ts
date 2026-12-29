@@ -1,5 +1,7 @@
 import { COME_BACK_CODE, DEFAULT_TRANSCRIPTION_LANGUAGE } from '../../../contracts/protocol.js';
-import type { AssetUploadPolicy, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
+import type { AssetUploadPolicy, KeptRooms, PeerRole, TranscriptionState } from '../../../contracts/protocol.js';
+import { DAY_SECONDS } from '../../core/config/kept.js';
+import type { KeptRoomsConfig } from '../../core/config/kept.js';
 import { VOICE_ALLOWED, seatBarredBy } from '../../core/moderation/bans.js';
 import type { Ban, BanList, VoiceAllowance } from '../../core/moderation/bans.js';
 import type { TranscriptionConfig } from '../../core/config/transcription.js';
@@ -86,6 +88,8 @@ export interface RoomDeps {
   instance: string;
   /** Seconds from when the last person leaves a room until the room is deleted. */
   retentionSeconds: number;
+  /** The rooms kept for play over days. Null when the room server keeps no more of them. */
+  kept: KeptRoomsConfig | null;
   /** The secret that tokens are checked with. Null when login is turned off for the room. */
   sessionSecret: (roomKey: string) => string | null;
   /** How assets are stored, as told in welcome. Null when one PUT can store up to the limit for each kind. */
@@ -542,12 +546,23 @@ export class VercelRoom implements RoomHost<Conn> {
     this.persist([{ command: 'HSET', key: this.keys.meta, args: ['emptiedAt', String(Date.now())] }, this.expiry()]);
   }
 
+  /**
+   * How long the room is kept for play over days, as the settings now have it, or as they had it when it
+   * was made once the room server keeps no more such rooms. Null for any other room.
+   */
+  kept(): KeptRooms | null {
+    const made = this.meta?.kept ?? null;
+    return made && { days: this.deps.kept?.days ?? made.days };
+  }
+
   /** Sets the time to delete the room to one retention period from now. */
   private expiry(): Op {
+    const kept = this.kept();
+    const seconds = kept ? kept.days * DAY_SECONDS : this.deps.retentionSeconds;
     return {
       command: 'ZADD',
       key: expiryKeyOf(this.deps.key),
-      args: [String(Date.now() + this.deps.retentionSeconds * 1000), this.roomKey],
+      args: [String(Date.now() + seconds * 1000), this.roomKey],
     };
   }
 

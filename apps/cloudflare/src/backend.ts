@@ -83,6 +83,7 @@ export const cloudflareBackend = (env: Env, waitUntil: (work: Promise<unknown>) 
       find: (roomKey, userId) => lobby().find(roomKey, userId),
       all: () => lobby().all(),
       occupied: () => lobby().occupied(),
+      keep: (roomKey, accountKey, limits) => lobby().keep(roomKey, accountKey, limits),
     },
     rooms: {
       create: (init) => room(init.roomKey).create(init),

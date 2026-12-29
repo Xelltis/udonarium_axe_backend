@@ -1,12 +1,13 @@
 import { DurableObject } from 'cloudflare:workers';
 
 import { DEFAULT_TRANSCRIPTION_LANGUAGE, PING, PONG } from '../../contracts/protocol';
-import type { PeerRole, TranscriptionState } from '../../contracts/protocol';
+import type { KeptRooms, PeerRole, TranscriptionState } from '../../contracts/protocol';
 import { deleteRoomAssets } from '../assets/sweep';
 import { parseConfig } from '../config';
 import { hashPassword } from '../core/rooms/password';
 import { RoomEngine } from '../core/rooms/engine';
 import type { HandheldBook, ShownCode } from '../core/rooms/handheld';
+import { DAY_SECONDS } from '../core/config/kept';
 import type { RoomInit } from '../core/http/backend';
 import { banCache, seatBarredBy } from '../core/moderation/bans';
 import type { Ban, BanList, VoiceAllowance } from '../core/moderation/bans';
@@ -77,6 +78,8 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
    * enough.
    */
   private deleting = false;
+  /** How long the room was made to be kept for, or null for one that is not. Undefined before it is read. */
+  private madeKept: KeptRooms | null | undefined;
   /** Whether the table of those watching is made in this room's storage. */
   private watchingReady = false;
   /** Whether the table of those kept out is made in this room's storage. */
@@ -131,6 +134,12 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
       Date.now(),
       Date.now()
     );
+    // A table of its own, so that a room made before there were kept ones needs nothing changed.
+    if (init.kept) {
+      sql.exec('CREATE TABLE kept_room (days INTEGER NOT NULL)');
+      sql.exec('INSERT INTO kept_room (days) VALUES (?)', init.kept.days);
+    }
+    this.madeKept = undefined;
     // When nobody comes in, the room goes after the retention period, as when everyone in it has left.
     await this.ctx.storage.setAlarm(Date.now() + this.retentionMs());
     await this.lobby().register(
@@ -140,6 +149,7 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
         name: init.name,
         hasPassword: password !== null,
         members: 0,
+        ...(init.kept ? { kept: true } : {}),
       },
       init.creator
     );
@@ -648,6 +658,7 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
       this.barredReady = false;
       this.handheldReady = false;
       this.voiceReady = false;
+      this.madeKept = undefined;
       await this.ctx.storage.deleteAll();
       await this.ctx.storage.deleteAlarm();
     } catch (err) {
@@ -940,7 +951,22 @@ export class RoomDurableObject extends DurableObject<Env> implements RoomHost<We
   }
 
   private retentionMs(): number {
-    return parseConfig(this.env).roomRetentionSeconds * 1000;
+    const kept = this.kept();
+    return (kept ? kept.days * DAY_SECONDS : parseConfig(this.env).roomRetentionSeconds) * 1000;
+  }
+
+  /**
+   * How long the room is kept for play over days, as the settings now have it, or as they had it when it
+   * was made once the room server keeps no more such rooms. Null for any other room.
+   */
+  kept(): KeptRooms | null {
+    if (this.madeKept === undefined) {
+      const sql = this.ctx.storage.sql;
+      const made = sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kept_room'").toArray();
+      this.madeKept =
+        made.length > 0 ? { days: sql.exec<{ days: number }>('SELECT days FROM kept_room').one().days } : null;
+    }
+    return this.madeKept && { days: parseConfig(this.env).kept?.days ?? this.madeKept.days };
   }
 
   private lobby() {

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { maxLength, minLength, nullish, object, pipe, safeParse, string } from 'valibot';
+import { boolean, maxLength, minLength, nullish, object, pipe, safeParse, string } from 'valibot';
 
 import { MAX_PASSWORD_LENGTH, MAX_ROOM_NAME_LENGTH } from '../../../../contracts/protocol.js';
 import type { CreateRoomResponse, RoomListResponse, RoomResponse } from '../../../../contracts/protocol.js';
@@ -26,6 +26,7 @@ const BASE62 = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const createSchema = object({
   name: pipe(string(), minLength(1), maxLength(MAX_ROOM_NAME_LENGTH)),
   password: nullish(pipe(string(), maxLength(MAX_PASSWORD_LENGTH))),
+  kept: nullish(boolean()),
 });
 
 const randomRoomKey = (): string =>
@@ -68,7 +69,8 @@ roomRoutes.get('/:roomKey', async (c) => {
 /**
  * Makes a room. Only someone logged in can make one, and whoever makes it becomes GM. 503 when no
  * login is set up. A sender or account the operator banned cannot make one, even with a token still
- * good, on any instance from the moment of the ban.
+ * good, on any instance from the moment of the ban. One to be kept for play over days is made only while
+ * there is a place for it, and is not made as another where the room server keeps none.
  */
 roomRoutes.post('/', async (c) => {
   const { backend, config } = c.var;
@@ -85,6 +87,10 @@ roomRoutes.post('/', async (c) => {
   const roomKey = randomRoomKey();
   const roomId = randomRoomId();
   const { name } = parsed.output;
+  const kept = parsed.output.kept ? { limits: config.kept } : null;
+  if (kept && !(kept.limits && (await backend.lobby.keep(roomKey, claims.sub, kept.limits)))) {
+    return fail(c, 409, 'kept-rooms-full');
+  }
   await backend.rooms.create({
     roomKey,
     roomId,
@@ -93,6 +99,7 @@ roomRoutes.post('/', async (c) => {
     creatorUserId: claims.uid,
     host: new URL(c.req.url).host,
     creator: { accountKey: claims.sub, address: backend.addressOf(c.req.raw) },
+    ...(kept?.limits ? { kept: { days: kept.limits.days } } : {}),
   });
   note(c, { kind: 'room', accountKey: claims.sub, name: claims.name, roomKey, detail: name });
   return c.json<CreateRoomResponse>({ roomKey, roomId }, 201);

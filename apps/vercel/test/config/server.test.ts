@@ -19,6 +19,7 @@ describe('parseServerConfig', () => {
       allowedOrigins: ['https://a.example', 'https://b.example'],
       login: null,
       roomRetentionSeconds: DEFAULT_ROOM_RETENTION_HOURS * 3600,
+      kept: null,
       roomSocketSeconds: DEFAULT_ROOM_SOCKET_SECONDS,
       redisUrl: null,
       redisKeyPrefix: 'axe:',
