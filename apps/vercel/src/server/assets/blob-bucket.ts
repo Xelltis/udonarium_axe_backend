@@ -10,7 +10,10 @@ const PAGE_SIZE = 1000;
 /** How long a direct upload target can be used (milliseconds). */
 export const TARGET_MS = 10 * 60 * 1000;
 
-/** The Blob API version. The same as the one @vercel/blob 2.8 sends. */
+/**
+ * The Blob API version. The SDK sends 13, which differs only in names with `.` or `..` between slashes,
+ * and the rooms' assets have none.
+ */
 const BLOB_API_VERSION = '12';
 
 /** What the store takes from the Vercel Blob SDK. The tests hand in one of their own. */

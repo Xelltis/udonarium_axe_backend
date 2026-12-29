@@ -9,13 +9,21 @@ import { FakeWs } from './fake-ws.js';
 
 const connection = useRedis();
 
-afterEach(() => {
+/** What the runtimes of a test are still doing: rooms being opened for sockets, and let go. */
+const underWay: Promise<unknown>[] = [];
+const runtimes: RoomRuntime[] = [];
+
+// A socket that has gone still has its room opened and let go. That is waited for, as the Redis it needs is
+// closed at the end of the file.
+afterEach(async () => {
   vi.restoreAllMocks();
+  while (underWay.length > 0) await Promise.allSettled(underWay.splice(0));
+  for (const runtime of runtimes.splice(0)) await runtime.close();
 });
 
 /** A room server that made a room, and a runtime with other settings. */
 const setUp = async (options: { socketSeconds?: number; parkMs?: number } = {}) => {
-  const deps = await depsOf(connection.redis);
+  const deps = await depsOf(connection.redis, { defer: (work) => void underWay.push(work) });
   await vercelBackend(deps).rooms.create({
     roomKey: 'room',
     roomId: 'abc',
@@ -28,6 +36,14 @@ const setUp = async (options: { socketSeconds?: number; parkMs?: number } = {}) 
     (deps.runtime as unknown as { deps: ConstructorParameters<typeof RoomRuntime>[0] }).deps,
     { socketSeconds: options.socketSeconds ?? 60, parkMs: options.parkMs }
   );
+  runtimes.push(runtime);
+  const opening = runtime as unknown as { connect: (...args: unknown[]) => Promise<void> };
+  const connect = opening.connect.bind(runtime);
+  opening.connect = (...args) => {
+    const opened = connect(...args);
+    underWay.push(opened);
+    return opened;
+  };
   return { deps, runtime };
 };
 
