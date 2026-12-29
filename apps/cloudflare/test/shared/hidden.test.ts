@@ -236,7 +236,7 @@ describe('parts that arrive before what they belong to', () => {
     const events = await t.alice.events();
     const text = events.find((event) => (event.data as ObjectContext).identifier === 'text_m1');
     expect(text?.eventName).toBe(AuthorityEvent.AUTHORITATIVE);
-    expect((text?.data as ObjectContext).syncData.value).toBe('███ ██████');
+    expect((text?.data as ObjectContext | undefined)?.syncData.value).toBe('███ ██████');
   });
 
   it('looks again at what lies under a part that is moved to another parent', async () => {
@@ -422,7 +422,7 @@ describe('writes that would uncover what is kept back', () => {
 
     expect(ids(await t.alice.events())).toContainEqual(['AUTHORITATIVE_OBJECT', 'd2']);
     const seen = (await t.bob.events()).filter((event) => (event.data as ObjectContext).identifier === 'd2');
-    expect((seen.at(-1)?.data as ObjectContext).syncData.parentIdentifier).toBe('');
+    expect((seen.at(-1)?.data as ObjectContext | undefined)?.syncData.parentIdentifier).toBe('');
   });
 
   it('refuses a player moving the node of a deck back into it once it owns a card under the node', async () => {

@@ -8,6 +8,8 @@
     "skipLibCheck": true,
     "strict": true,
     "types": ["vitest/globals", "node"],
+    // The Vercel CLI runs tsc from a temporary directory, where it would not find the types above.
+    "typeRoots": ["./node_modules/@types", "./node_modules"],
     "resolveJsonModule": true
   },
   "exclude": ["node_modules"]

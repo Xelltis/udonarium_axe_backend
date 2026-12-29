@@ -159,14 +159,14 @@ describe('verifyAssertion', () => {
 });
 
 describe('rawSignatureOf', () => {
-  const integer = (length: number, first = 1) => [0x02, length, first, ...new Array<number>(length - 1).fill(7)];
+  const integer = (length: number, first = 1) => [0x02, length, first, ...Array.from({ length: length - 1 }, () => 7)];
   const sequence = (...parts: number[][]) => {
     const body = parts.flat();
     return Uint8Array.from([0x30, body.length, ...body]);
   };
 
   it('pads short numbers, drops the zero that keeps one positive, and puts r before s', () => {
-    const raw = rawSignatureOf(sequence([0x02, 33, 0, 0x80, ...new Array<number>(31).fill(1)], integer(2)));
+    const raw = rawSignatureOf(sequence([0x02, 33, 0, 0x80, ...Array.from({ length: 31 }, () => 1)], integer(2)));
 
     expect(raw?.[0]).toBe(0x80);
     expect(raw?.[31]).toBe(1);

@@ -19,12 +19,12 @@ pre-commit:
     - name: lint (cloudflare)
       root: 'apps/cloudflare/'
       glob: '*.{ts,mts,js,mjs}'
-      run: npx eslint {staged_files}
+      run: npx oxlint {staged_files} && npx prettier --check --log-level warn {staged_files}
 
     - name: lint (vercel)
       root: 'apps/vercel/'
       glob: '*.{ts,mts,js,mjs}'
-      run: npx eslint {staged_files}
+      run: npx oxlint {staged_files} && npx prettier --check --log-level warn {staged_files}
 
     # The shared code is changed in apps/cloudflare and copied to apps/vercel; a copy left behind fails CI.
     # It runs on every commit, in well under a second: a file moved out of the shared code is staged under
