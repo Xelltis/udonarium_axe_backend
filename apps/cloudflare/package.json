@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.2",
-    "@cloudflare/workers-types": "^5.20261217.1",
+    "@cloudflare/workers-types": "^5.20261227.1",
     "@vitest/coverage-istanbul": "5.1.2",
     "oxlint": "^1.100.0",
     "prettier": "^3.10.3",
